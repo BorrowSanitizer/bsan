@@ -11,6 +11,7 @@
 #include "bsan_flags.h"
 #include "bsan_global.h"
 #include "bsan_interface_internal.h"
+#include "bsan_signal.h"
 #include "bsan_thread.h"
 #include "sanitizer_common/sanitizer_addrhashmap.h"
 #include "sanitizer_common/sanitizer_atomic.h"
@@ -608,6 +609,7 @@ void __bsan_retag(void *object_addr, uptr access_size, u8 flags,
                   uptr pin_len, BorTag bor_tag, Block *alloc_info, void *dest) {
   if (__bsan_retag_impl) {
     GET_SPAN;
+    RuntimeScope scope;
     InterceptorBarrier barrier;
     Provenance prov;
     bool had_error = __bsan_retag_impl(
@@ -631,6 +633,7 @@ void __bsan_read(void *ptr, uptr access_size, BorTag bor_tag,
                  Block *alloc_info) {
   if (__bsan_read_impl) {
     GET_SPAN;
+    RuntimeScope scope;
     InterceptorBarrier barrier;
     bool had_error = __bsan_read_impl(ptr, access_size,
                                       Provenance(bor_tag, alloc_info), span);
@@ -646,6 +649,7 @@ void __bsan_write(void *ptr, uptr access_size, BorTag bor_tag,
                   Block *alloc_info) {
   if (__bsan_write_impl) {
     GET_SPAN;
+    RuntimeScope scope;
     InterceptorBarrier barrier;
     bool had_error = __bsan_write_impl(ptr, access_size,
                                        Provenance(bor_tag, alloc_info), span);
@@ -676,6 +680,7 @@ void __bsan_rc_inc(BorTag tag, Block *info, void *dest_shadow) {
       meta->SetContainsProvenance(true);
   }
   if (LIKELY(__bsan_rc_inc_impl)) {
+    RuntimeScope scope;
     InterceptorBarrier barrier;
     __bsan_rc_inc_impl(Provenance(tag, info));
   }
@@ -696,6 +701,7 @@ void __bsan_rc_dec(BorTag tag, Block *info, void *dest_shadow) {
   if (!IsHeapAddr(dest))
     return;
   if (LIKELY(__bsan_rc_dec_impl)) {
+    RuntimeScope scope;
     InterceptorBarrier barrier;
     Provenance prov(tag, info);
     if (__bsan_rc_dec_impl(prov)) {
@@ -739,6 +745,7 @@ void __bsan_alloc_stack(void *base_addr, uptr size, BorTag bor_tag,
                         Block *alloc_info) {
   if (__bsan_alloc_stack_impl) {
     GET_SPAN;
+    RuntimeScope scope;
     InterceptorBarrier barrier;
     __bsan_alloc_stack_impl(base_addr, size, Provenance(bor_tag, alloc_info),
                             span);
@@ -752,6 +759,7 @@ SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_dealloc_stack(void *ptr, BorTag bor_tag, Block *alloc_info) {
   if (__bsan_dealloc_stack_impl) {
     GET_SPAN;
+    RuntimeScope scope;
     InterceptorBarrier barrier;
     __bsan_dealloc_stack_impl(Provenance(bor_tag, alloc_info), span);
   }
@@ -763,6 +771,7 @@ void __bsan_expose_prov_impl(Provenance prov);
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_expose_prov(BorTag bor_tag, Block *alloc_info) {
   if (__bsan_expose_prov_impl) {
+    RuntimeScope scope;
     InterceptorBarrier barrier;
     __bsan_expose_prov_impl(Provenance(bor_tag, alloc_info));
   }
@@ -776,6 +785,7 @@ void __bsan_pop_frame(const Provenance *frame_start, uptr prot,
                       uptr alloca_vec_size) {
   if (__bsan_protector_end_impl && __bsan_dealloc_stack_impl) {
     GET_SPAN;
+    RuntimeScope scope;
     InterceptorBarrier barrier;
     for (uptr i = 0; i < prot + alloca_vec_size; i++) {
       const Provenance prov = frame_start[i];
@@ -801,6 +811,7 @@ void __bsan_print(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE void __bsan_debug_print(void *ptr) {
   Provenance slot = GetParamSlot(0);
+  RuntimeScope scope;
   InterceptorBarrier barrier;
   __bsan_print(slot);
 }
@@ -811,6 +822,7 @@ void __bsan_print_borrow_state(Provenance prov) {}
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_debug_print_borrow_state(void *ptr) {
   Provenance slot = GetParamSlot(0);
+  RuntimeScope scope;
   InterceptorBarrier barrier;
   __bsan_print_borrow_state(slot);
 }
@@ -821,6 +833,7 @@ void __bsan_tree_size(Provenance prov) {}
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_debug_tree_size(void *ptr) {
   Provenance slot = GetParamSlot(0);
+  RuntimeScope scope;
   InterceptorBarrier barrier;
   __bsan_tree_size(slot);
 }
@@ -831,6 +844,7 @@ void __bsan_snapshot(Provenance prov) {}
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_debug_snapshot(void *ptr) {
   Provenance slot = GetParamSlot(0);
+  RuntimeScope scope;
   InterceptorBarrier barrier;
   __bsan_snapshot(slot);
 }
@@ -840,6 +854,7 @@ SANITIZER_WEAK_ATTRIBUTE void __bsan_print_diff(Provenance prov) {}
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_debug_print_diff(void *ptr) {
   Provenance slot = GetParamSlot(0);
+  RuntimeScope scope;
   InterceptorBarrier barrier;
   __bsan_print_diff(slot);
 }
