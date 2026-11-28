@@ -1,4 +1,4 @@
-Code within the `bsan-pass` and `bsan-rt/llvm-wrapper` subdirectories
+Code within the `llvm-pass` and `llvm-rt` subdirectories
 is available for use under the Apache 2.0 License with LLVM Exceptions. 
 
 All other components are available for use under both the MIT license and
