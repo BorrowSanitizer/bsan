@@ -2,9 +2,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cmp::max;
 
-use hashbrown::HashMap;
-
-use crate::helpers::Size;
+use crate::helpers::{FxHashMap, Size};
 use crate::sanitizer_common::{Bridge, Symbol};
 use crate::tree_borrows::diagnostics::TreeBorrowsUb;
 use crate::AllocId;
@@ -25,7 +23,7 @@ pub type UBResult<T> = Result<T, UBInfo>;
 
 #[derive(Default)]
 pub struct ErrorFormatContext {
-    file_cache: HashMap<String, String>,
+    file_cache: FxHashMap<String, String>,
 }
 
 impl ErrorFormatContext {

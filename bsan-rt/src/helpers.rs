@@ -1,12 +1,12 @@
 use alloc::alloc::Global;
 use core::{fmt, ops};
 
-use hashbrown::{HashMap, HashSet};
 use rustc_hash::FxBuildHasher;
 
-#[allow(dead_code)]
-pub type FxHashSet<T, A = Global> = HashSet<T, FxBuildHasher, A>;
-pub type FxHashMap<K, V, A = Global> = HashMap<K, V, FxBuildHasher, A>;
+#[cfg(test)]
+pub type FxHashSet<T, A = Global> = hashbrown::HashSet<T, FxBuildHasher, A>;
+
+pub type FxHashMap<K, V, A = Global> = hashbrown::HashMap<K, V, FxBuildHasher, A>;
 
 /// Unique identifier for `Size` (used in Tree Borrows implementation)
 #[repr(transparent)]
@@ -83,38 +83,10 @@ pub struct AllocRange {
     pub size: Size,
 }
 
-#[inline]
-pub fn alloc_range(start: Size, size: Size) -> AllocRange {
-    AllocRange { start, size }
-}
-
-#[allow(unused)]
 impl AllocRange {
     #[inline]
     pub fn end(self) -> Size {
-        self.start + self.size // This does overflow checking.
-    }
-
-    /// Returns the `subrange` within this range; panics if it is not a subrange.
-    #[inline]
-    pub fn subrange(self, subrange: AllocRange) -> AllocRange {
-        let sub_start = self.start + subrange.start;
-        let range = alloc_range(sub_start, subrange.size);
-        assert!(range.end() <= self.end(), "access outside the bounds for given AllocRange");
-        range
-    }
-
-    #[inline]
-    pub fn relative_to(&self, start: Size) -> Option<AllocRange> {
-        self.within_range(start).then_some(Self {
-            start: Size::from_bytes(start.bytes() - self.start.bytes()),
-            size: self.size,
-        })
-    }
-
-    #[inline]
-    pub fn within_range(&self, size: Size) -> bool {
-        size >= self.start && size < self.end()
+        self.start + self.size
     }
 }
 
