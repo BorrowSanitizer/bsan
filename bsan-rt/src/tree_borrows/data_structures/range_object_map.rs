@@ -1,7 +1,6 @@
 //! Implements a map from allocation ranges to data. This is somewhat similar to RangeMap, but the
 //! ranges and data are discrete and non-splittable -- they represent distinct "objects". An
 //! allocation in the map will always have the same range until explicitly removed
-#![allow(unused)]
 use alloc::vec::Vec;
 use core::ops::{Index, IndexMut, Range};
 
@@ -123,6 +122,7 @@ impl<T> RangeObjectMap<T> {
         self.v.remove(pos);
     }
 
+    #[allow(unused)]
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.v.iter().map(|e| &e.data)
     }
