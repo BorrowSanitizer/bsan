@@ -138,7 +138,7 @@ pub enum LazyTree {
 
 impl LazyTree {
     pub fn new(root_tag: BorTag, size: Size, span: Span) -> Self {
-        LazyTree::Uninit { root_tag, size, span, refcount: RefCount::new() }
+        LazyTree::Uninit { root_tag, size, span, refcount: RefCount::default() }
     }
 
     /// Forces the tree into the `Init` state, constructing the underlying `Tree` if needed.
@@ -466,7 +466,7 @@ impl EagerTree {
                     default_initial_idempotent_foreign_access: IdempotentForeignAccess::None,
                     is_exposed: false,
                     protector_kind: None,
-                    refcount: RefCount::new(),
+                    refcount: RefCount::default(),
                     debug_info,
                 },
             );
@@ -1091,8 +1091,8 @@ pub trait Tree: Clone {
     fn get_protector_kind(&self, tag: BorTag) -> Option<ProtectorKind>;
     fn contains_tag(&self, tag: BorTag) -> bool;
     fn node_count(&self) -> usize;
-    fn increment(&self, tag: BorTag) -> bool;
-    fn decrement(&self, tag: BorTag) -> bool;
+    fn increment(&mut self, tag: BorTag) -> bool;
+    fn decrement(&mut self, tag: BorTag) -> bool;
     fn size(&self) -> Size;
     fn new_child(
         &mut self,
@@ -1247,12 +1247,11 @@ impl Tree for LazyTree {
             }
         }
     }
-    fn increment(&self, tag: BorTag) -> bool {
+    fn increment(&mut self, tag: BorTag) -> bool {
         match self {
             LazyTree::Uninit { root_tag, refcount, .. } => {
                 if *root_tag == tag {
-                    // Safety: the tree is locked when this operation occurs.
-                    unsafe { refcount.increment_nonatomic() }
+                    refcount.increment()
                 } else {
                     false
                 }
@@ -1260,11 +1259,11 @@ impl Tree for LazyTree {
             LazyTree::Init(tree) => tree.increment(tag),
         }
     }
-    fn decrement(&self, tag: BorTag) -> bool {
+    fn decrement(&mut self, tag: BorTag) -> bool {
         match self {
             LazyTree::Uninit { root_tag, refcount, .. } => {
                 if *root_tag == tag {
-                    refcount.decrement_nonatomic()
+                    refcount.decrement()
                 } else {
                     false
                 }
@@ -1326,7 +1325,7 @@ impl Tree for EagerTree {
                 default_initial_idempotent_foreign_access: default_strongest_idempotent,
                 is_exposed: false,
                 protector_kind: protector,
-                refcount: RefCount::new(),
+                refcount: RefCount::default(),
                 debug_info: NodeDebugInfo::new(new_tag, outside_perm, span),
             },
         );
@@ -1576,20 +1575,19 @@ impl Tree for EagerTree {
         self.locations.merge_adjacent_thorough();
         self.roots.is_empty()
     }
-    fn increment(&self, tag: BorTag) -> bool {
+    fn increment(&mut self, tag: BorTag) -> bool {
         self.tag_mapping
             .get(&tag)
-            .and_then(|idx| self.nodes.get(idx))
-            // Safety: the tree is locked when this operation occurs.
-            .map(|node| unsafe { node.refcount.increment_nonatomic() })
+            .and_then(|idx| self.nodes.get_mut(idx))
+            .map(|node| node.refcount.increment())
             .unwrap_or(false)
     }
-    fn decrement(&self, tag: BorTag) -> bool {
+    fn decrement(&mut self, tag: BorTag) -> bool {
         self.tag_mapping
             .get(&tag)
-            .and_then(|idx| self.nodes.get(idx))
+            .and_then(|idx| self.nodes.get_mut(idx))
             // Safety: the tree is locked when this operation occurs.
-            .map(|node| node.refcount.decrement_nonatomic())
+            .map(|node| node.refcount.decrement())
             .unwrap_or(false)
     }
 

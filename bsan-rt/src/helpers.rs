@@ -10,7 +10,7 @@ pub type FxHashMap<K, V, A = Global> = hashbrown::HashMap<K, V, FxBuildHasher, A
 
 /// Unique identifier for `Size` (used in Tree Borrows implementation)
 #[repr(transparent)]
-#[derive(Copy, Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Default, Copy, Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Size(u64);
 
 // Abstraction to get number of bits/bytes. Internally stores as bytes

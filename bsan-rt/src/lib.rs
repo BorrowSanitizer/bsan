@@ -18,8 +18,8 @@ use core::fmt::{self, Debug};
 #[cfg(not(test))]
 use core::panic::PanicInfo;
 use core::ptr::NonNull;
+use core::slice;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use core::{mem, slice};
 
 use libc_print::std_name::*;
 
@@ -38,7 +38,6 @@ mod errors;
 use crate::helpers::{AllocRange, Size};
 use crate::sanitizer_common::{SharedSanitizerFlags, Span};
 use crate::tree_borrows::perms::AccessKind;
-use crate::tree_borrows::refcount::RefCount;
 use crate::tree_borrows::Tree;
 
 /// We link against the Rust component of our runtime
@@ -224,9 +223,6 @@ pub struct Provenance {
 /// Metadata associated with an allocation.
 #[repr(C)]
 pub struct AllocInfo {
-    /// The number of provenance values stored within shadow
-    /// memory that have a reference to this allocation.
-    rc: RefCount,
     /// The state of this allocation: its tree, size, base
     /// address, and other information specific to its lifetime.
     state: Mutex<AllocState>,
@@ -237,24 +233,12 @@ impl AllocInfo {
     /// an access using this metadata will throw an error for undefined
     /// behavior.
     fn invalid() -> Self {
-        AllocInfo { rc: RefCount::new(), state: Mutex::default() }
+        AllocInfo { state: Mutex::default() }
     }
 
     /// Returns a valid metadata for a new allocation.
     fn new(base_addr: Size, size: Size, root_tag: BorTag, span: Span) -> Self {
-        AllocInfo {
-            rc: RefCount::new(),
-            state: Mutex::new(AllocState::new(root_tag, base_addr, size, span)),
-        }
-    }
-
-    /// Reinitializes the metadata for an existing allocation object in place,
-    /// preserving its reference count. The previous state is dropped.
-    fn new_in(dest: NonNull<AllocInfo>, base_addr: Size, size: Size, root_tag: BorTag, span: Span) {
-        let info = unsafe { dest.as_ref() };
-        let new_state = AllocState::new(root_tag, base_addr, size, span);
-        let old_state = mem::replace(&mut *info.state.lock(), new_state);
-        drop(old_state);
+        AllocInfo { state: Mutex::new(AllocState::new(root_tag, base_addr, size, span)) }
     }
 
     #[cfg(feature = "debug")]
@@ -510,7 +494,7 @@ unsafe extern "C" fn __bsan_alloc_stack_impl(
     base_addr: *mut c_void,
     size: Size,
     bor_tag: BorTag,
-    alloc_info: NonNull<AllocInfo>,
+    alloc_info: AllocInfoPtr,
     pc: Span,
 ) {
     debug_bsan!("alloc_stack", base_addr, bor_tag, alloc_info.as_ptr());
@@ -518,7 +502,7 @@ unsafe extern "C" fn __bsan_alloc_stack_impl(
     let start = Size::from_addr(base_addr);
     let range = AllocRange { start, size };
     global_ctx.removing_exposed_provenance(range, false, || {
-        AllocInfo::new_in(alloc_info, start, size, bor_tag, pc);
+        alloc_info.state.lock().reinit(bor_tag, start, size, pc);
     });
 }
 
@@ -588,7 +572,7 @@ unsafe extern "C" fn __bsan_prune(
         &[]
     };
     if let Some(mut state) = alloc.state.try_lock() {
-        let absent_from_heap = alloc.rc.get() == 0;
+        let absent_from_heap = state.rc() == 0;
         let tree_is_empty = if let Some(tree) = state.tree_opt_mut() {
             tree.remove_dead_tags(global_ctx, dead_tags)
         } else {

@@ -1,4 +1,3 @@
-// Components in this library were ported from Miri and then modified by our team.
 use core::ops::{Deref, DerefMut};
 use core::ptr::NonNull;
 
@@ -10,12 +9,12 @@ use crate::sanitizer_common::Span;
 use crate::tree_borrows::data_structures::{AccessType, DedupRangeMap};
 use crate::tree_borrows::diagnostics::AccessCause;
 use crate::tree_borrows::perms::{AccessKind, Permission};
+use crate::tree_borrows::refcount::RefCount;
 use crate::tree_borrows::tree::LocationState;
 use crate::tree_borrows::{IdempotentForeignAccess, NewPermission, Tree, TreeImpl, VisitCounter};
 use crate::{AllocId, AllocInfo, BorTag, GlobalCtx, Provenance, RetagFlags, RetagInfo};
 
-// A dereferenceable pointer to an instance of `AllocInfo`. This
-// is essentially a convenient wrapper for `NonNull<AllocInfo>`,
+// A dereferenceable pointer to an instance of `AllocInfo`.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 #[repr(transparent)]
 pub struct AllocInfoPtr(NonNull<AllocInfo>);
@@ -50,6 +49,9 @@ impl From<NonNull<AllocInfo>> for AllocInfoPtr {
 /// a default "invalid" value.
 #[derive(Debug)]
 pub struct AllocState {
+    /// The number of provenance values in shadow
+    /// memory that have a reference to this allocation.
+    rc: RefCount,
     /// A unique identifier for this allocation, or
     /// zero if it has been deallocated.
     pub alloc_id: AllocId,
@@ -61,13 +63,42 @@ pub struct AllocState {
     tree: Option<TreeImpl>,
 }
 
+impl Default for AllocState {
+    fn default() -> Self {
+        Self { rc: Default::default(), alloc_id: AllocId::ZERO, base_addr: Size::ZERO, tree: None }
+    }
+}
 impl AllocState {
     pub fn new(root_tag: BorTag, base_addr: Size, size: Size, span: Span) -> Self {
-        Self {
-            alloc_id: AllocId::default(),
-            base_addr,
-            tree: Some(TreeImpl::new(root_tag, size, span)),
-        }
+        Self { base_addr, tree: Some(TreeImpl::new(root_tag, size, span)), ..Default::default() }
+    }
+
+    // Reinitializes the allocation state, preserving
+    // its existing reference count.
+    pub fn reinit(
+        &mut self,
+        root_tag: BorTag,
+        base_addr: Size,
+        size: Size,
+        span: Span,
+    ) -> Option<TreeImpl> {
+        self.alloc_id = AllocId::default();
+        self.base_addr = base_addr;
+        self.tree.replace(TreeImpl::new(root_tag, size, span))
+    }
+
+    pub fn increment(&mut self, tag: BorTag) -> bool {
+        let was_zero = self.rc.increment();
+        self.tree.as_mut().map_or(was_zero, |tree| tree.increment(tag))
+    }
+
+    pub fn decrement(&mut self, tag: BorTag) -> bool {
+        let is_zero = self.rc.decrement();
+        self.tree.as_mut().map_or(is_zero, |tree| tree.decrement(tag))
+    }
+
+    pub fn rc(&self) -> usize {
+        return self.rc.get();
     }
 
     /// Returns an immutable reference to the allocation's tree
@@ -108,13 +139,6 @@ impl AllocState {
     /// indicate deallocation.
     fn take_tree(&mut self) -> Option<TreeImpl> {
         self.tree.take()
-    }
-}
-
-/// By default, an `AllocState` is invalid and will not permit any access.
-impl Default for AllocState {
-    fn default() -> Self {
-        Self { alloc_id: AllocId::ZERO, base_addr: Size::ZERO, tree: None }
     }
 }
 
@@ -390,14 +414,7 @@ impl<'b> BorrowTracker<'b> {
             debug_assert!(!prov.alloc_info.is_null());
             let alloc_info: AllocInfoPtr =
                 unsafe { NonNull::new_unchecked(prov.alloc_info).into() };
-            let mut state = alloc_info.state();
-            if let Some(tree) = state.tree_opt_mut() {
-                // Safety: the tree is locked when this operation occurs.
-                unsafe { alloc_info.rc.increment_nonatomic() };
-                return tree.increment(prov.bor_tag);
-            } else {
-                return alloc_info.rc.increment();
-            }
+            return alloc_info.state().increment(prov.bor_tag);
         }
         false
     }
@@ -409,13 +426,7 @@ impl<'b> BorrowTracker<'b> {
             debug_assert!(!prov.alloc_info.is_null());
             let alloc_info: AllocInfoPtr =
                 unsafe { NonNull::new_unchecked(prov.alloc_info).into() };
-            let mut state = alloc_info.state();
-            if let Some(tree) = state.tree_opt_mut() {
-                alloc_info.rc.decrement_nonatomic();
-                return tree.decrement(prov.bor_tag);
-            } else {
-                return alloc_info.rc.decrement();
-            }
+            return alloc_info.state().decrement(prov.bor_tag);
         }
         false
     }

@@ -1,24 +1,51 @@
 use core::sync::atomic::{fence, AtomicUsize, Ordering};
 
+#[derive(Default, Debug, Clone, Copy, Eq, PartialEq)]
+pub struct RefCount(usize);
+
+impl RefCount {
+    /// Increments the reference count.
+    /// Returns `true` if the count transitioned from zero to one.
+    pub fn increment(&mut self) -> bool {
+        let count = self.0;
+        let was_zero = count == 0;
+        self.0 += 1;
+        was_zero
+    }
+
+    /// Decrements the reference count.
+    /// Returns `true` if the count reached zero.
+    pub fn decrement(&mut self) -> bool {
+        self.0 -= 1;
+        self.0 == 0
+    }
+
+    /// Returns the current reference count at the time this function is called.
+    #[must_use]
+    pub fn get(&self) -> usize {
+        self.0
+    }
+}
+
 /// An atomic reference count.
 #[derive(Debug)]
 #[repr(transparent)]
-pub struct RefCount(AtomicUsize);
+pub struct AtomicRefCount(AtomicUsize);
 
-impl Clone for RefCount {
+impl Clone for AtomicRefCount {
     fn clone(&self) -> Self {
         Self(AtomicUsize::new(self.0.load(Ordering::Relaxed)))
     }
 }
 
 #[allow(dead_code)]
-impl RefCount {
-    /// Creates a new [`RefCount`] initialized to 0.
+impl AtomicRefCount {
+    /// Creates a new [`AtomicRefCount`] initialized to 0.
     pub fn new() -> Self {
         Self(AtomicUsize::new(0))
     }
 
-    /// Creates a new `RefCount` with the given initial value.
+    /// Creates a new [`AtomicRefCount`] with the given initial value.
     pub fn with_count(ct: usize) -> Self {
         Self(AtomicUsize::new(ct))
     }
@@ -48,41 +75,6 @@ impl RefCount {
         }
     }
 
-    /// Increments the reference count without atomic synchronization.
-    /// Returns `true` if the count transitioned from zero to one.
-    ///
-    /// # Safety
-    /// The default "mode" of a reference count is to support atomic
-    /// increments and decrements. For this operation to be sound,
-    /// no other thread can be updating this reference count at the
-    /// same time.
-    pub unsafe fn increment_nonatomic(&self) -> bool {
-        unsafe {
-            let count = self.0.as_ptr();
-            debug_assert!(*count < usize::MAX, "RefCount overflow");
-            let was_zero = *count == 0;
-            *count += 1;
-            was_zero
-        }
-    }
-
-    /// Decrements the reference count without atomic synchronization.
-    /// Returns `true` if the count reached zero.
-    ///
-    /// # Safety
-    /// The default "mode" of a reference count is to support atomic
-    /// increments and decrements. For this operation to be sound,
-    /// no other thread can be updating this reference count at the
-    /// same time.
-    pub fn decrement_nonatomic(&self) -> bool {
-        unsafe {
-            let count = self.0.as_ptr();
-            debug_assert!(*count > 0, "`RefCount` decremented below zero");
-            *count -= 1;
-            *count == 0
-        }
-    }
-
     /// Returns the current reference count at the time this function is called.
     pub fn get(&self) -> usize {
         self.0.load(Ordering::Relaxed)
@@ -108,7 +100,7 @@ mod tests {
 
     #[test]
     fn new_starts_at_zero() {
-        let rc = RefCount::new();
+        let rc: AtomicRefCount = AtomicRefCount::new();
         assert_eq!(rc.get(), 0);
         assert!(rc.increment(), "first increment is the zero-to-one transition");
         assert!(rc.is_unique());
@@ -116,14 +108,14 @@ mod tests {
 
     #[test]
     fn with_count_sets_initial_value() {
-        let rc = RefCount::with_count(5);
+        let rc = AtomicRefCount::with_count(5);
         assert_eq!(rc.get(), 5);
         assert!(!rc.is_unique());
     }
 
     #[test]
     fn increment_raises_count() {
-        let rc = RefCount::new();
+        let rc = AtomicRefCount::new();
         rc.increment();
         assert_eq!(rc.get(), 1);
         rc.increment();
@@ -133,7 +125,7 @@ mod tests {
 
     #[test]
     fn decrement_returns_false_while_nonzero() {
-        let rc = RefCount::with_count(3);
+        let rc = AtomicRefCount::with_count(3);
         assert!(!rc.decrement());
         assert_eq!(rc.get(), 2);
         assert!(!rc.decrement());
@@ -143,14 +135,14 @@ mod tests {
 
     #[test]
     fn decrement_returns_true_at_zero() {
-        let rc = RefCount::with_count(1);
+        let rc = AtomicRefCount::with_count(1);
         assert!(rc.decrement());
         assert_eq!(rc.get(), 0);
     }
 
     #[test]
     fn inc_dec_roundtrip() {
-        let rc = RefCount::new();
+        let rc = AtomicRefCount::new();
         assert!(rc.increment()); // 0 -> 1 (zero transition)
         rc.increment(); // 2
         assert!(!rc.decrement()); // 1
@@ -168,7 +160,7 @@ mod tests {
     /// exactly to 1 once all threads join.
     #[test]
     fn concurrent_balanced_inc_dec() {
-        let rc = Arc::new(RefCount::with_count(1));
+        let rc = Arc::new(AtomicRefCount::with_count(1));
         let handles: Vec<_> = (0..THREADS)
             .map(|_| {
                 let rc = Arc::clone(&rc);
@@ -194,7 +186,7 @@ mod tests {
     /// exactly one thread.
     #[test]
     fn exactly_one_zero_transition() {
-        let rc = Arc::new(RefCount::with_count(THREADS));
+        let rc = Arc::new(AtomicRefCount::with_count(THREADS));
         let zero_observers = Arc::new(AtomicUsize::new(0));
 
         let handles: Vec<_> = (0..THREADS)
@@ -225,7 +217,7 @@ mod tests {
         for _ in 0..rounds {
             let n = THREADS;
             let slots = Arc::new(Slots((0..n).map(|_| UnsafeCell::new(0u64)).collect()));
-            let rc = Arc::new(RefCount::with_count(n));
+            let rc = Arc::new(AtomicRefCount::with_count(n));
 
             let handles: Vec<_> = (0..n)
                 .map(|i| {
