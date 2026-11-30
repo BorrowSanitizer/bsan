@@ -98,7 +98,7 @@ impl AllocState {
     }
 
     pub fn rc(&self) -> usize {
-        return self.rc.get();
+        self.rc.get()
     }
 
     /// Returns an immutable reference to the allocation's tree

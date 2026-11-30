@@ -146,7 +146,7 @@ impl LazyTree {
         if let LazyTree::Uninit { root_tag, size, span, refcount } = self {
             let mut tree = EagerTree::new(*root_tag, *size, *span);
             let root_idx = tree.tag_mapping.get(root_tag).unwrap();
-            tree.nodes.get_mut(root_idx).unwrap().refcount = refcount.clone();
+            tree.nodes.get_mut(root_idx).unwrap().refcount = *refcount;
             *self = LazyTree::Init(tree);
         }
     }

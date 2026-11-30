@@ -145,7 +145,11 @@ impl<T> IndexMut<Position> for RangeObjectMap<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helpers::alloc_range;
+    use crate::helpers::AllocRange;
+
+    fn alloc_range(start: Size, size: Size) -> AllocRange {
+        AllocRange { start, size }
+    }
 
     #[test]
     fn empty_map() {
