@@ -169,35 +169,6 @@ impl<'b> BorrowTracker<'b> {
         unsafe { self.state.tree_unchecked_mut() }
     }
 
-    pub fn for_alloc<T, F>(prov: Provenance, f: F) -> UBResult<T>
-    where
-        F: FnOnce(Self) -> UBResult<T>,
-        T: Default,
-    {
-        debug_assert!(!prov.bor_tag.has_offset());
-        let bor_tag = prov.bor_tag;
-        if bor_tag == BorTag::OMNIVALID || bor_tag == BorTag::WILDCARD {
-            // Only concrete provenance values have `AllocInfo` that we can
-            // access directly. This API is intended to have an affect in this case,
-            // so we also skip wildcard provenance.
-            Ok(T::default())
-        } else if bor_tag == BorTag::INVALID {
-            Err(UBInfo::UseAfterFree)
-        } else {
-            // Safety:
-            // Our instrumentation pass guarantees that if a pointer's
-            // provenance is non-null and not omnivalid, then it will contain
-            // valid allocation info pointer.
-            debug_assert!(!prov.alloc_info.is_null());
-            let alloc_info: AllocInfoPtr =
-                unsafe { NonNull::new_unchecked(prov.alloc_info).into() };
-            let state = alloc_info.state();
-            let size = state.tree_opt().ok_or(UBInfo::UseAfterFree)?.size();
-            let range = AllocRange { start: Size::ZERO, size };
-            f(Self { bor_tag, alloc_info, range, state })
-        }
-    }
-
     pub fn for_alloc_weak<T, F>(prov: Provenance, f: F) -> T
     where
         F: FnOnce(Self) -> T,
@@ -217,27 +188,6 @@ impl<'b> BorrowTracker<'b> {
         } else {
             T::default()
         }
-    }
-
-    pub unsafe fn for_access_unchecked<T, F>(
-        prov: Provenance,
-        start: Size,
-        size: Size,
-        f: F,
-    ) -> UBResult<T>
-    where
-        F: FnOnce(Self) -> UBResult<T>,
-        T: Default,
-    {
-        debug_assert!(!prov.bor_tag.has_offset());
-        let alloc_info: AllocInfoPtr = unsafe { NonNull::new_unchecked(prov.alloc_info).into() };
-        let state = alloc_info.state();
-        // The caller must guarantee that this allocation contains a valid tree.
-        debug_assert!(state.tree_opt().is_some());
-        let base_addr = state.base_addr;
-        let offset = Size::from_bytes(start.bytes().wrapping_sub(base_addr.bytes()));
-        let range = AllocRange { start: offset, size };
-        f(Self { bor_tag: prov.bor_tag, alloc_info, range, state })
     }
 
     pub fn for_access<T, F>(

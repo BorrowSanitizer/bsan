@@ -343,7 +343,6 @@ unsafe extern "C" fn __bsan_retag_impl(
     alloc_info: *mut AllocInfo,
     dest: NonNull<Provenance>,
     pc: Span,
-    checked: bool,
 ) -> bool {
     debug_bsan!("retag", object_addr, bor_tag, alloc_info);
     let ctx = unsafe { global_ctx() };
@@ -360,17 +359,9 @@ unsafe extern "C" fn __bsan_retag_impl(
     };
 
     let offset = Size::from_addr(ptr);
-    let retag_res = if checked {
-        unsafe {
-            BorrowTracker::for_access_unchecked(prov, offset, size, |mut bt| {
-                bt.retag(ctx, retag_info, pc).map(Some)
-            })
-        }
-    } else {
-        BorrowTracker::for_access(ctx, prov, offset, Some(size), |mut bt| {
-            bt.retag(ctx, retag_info, pc).map(Some)
-        })
-    };
+    let retag_res = BorrowTracker::for_access(ctx, prov, offset, Some(size), |mut bt| {
+        bt.retag(ctx, retag_info, pc).map(Some)
+    });
 
     let prov = match retag_res {
         // The retag succeeded, creating a new provenance value.
@@ -408,25 +399,14 @@ unsafe extern "C" fn __bsan_read_impl(
     bor_tag: BorTag,
     alloc_info: *mut AllocInfo,
     pc: Span,
-    checked: bool,
 ) -> bool {
     debug_bsan!("read", ptr, bor_tag, alloc_info);
     let ctx = unsafe { global_ctx() };
     let prov = Provenance { bor_tag, alloc_info };
-    let acc_res = if checked {
-        unsafe {
-            BorrowTracker::for_access_unchecked(
-                prov,
-                Size::from_addr(ptr),
-                access_size,
-                |mut bt| bt.access(ctx, AccessKind::Read, pc),
-            )
-        }
-    } else {
+    let acc_res =
         BorrowTracker::for_access(ctx, prov, Size::from_addr(ptr), Some(access_size), |mut bt| {
             bt.access(ctx, AccessKind::Read, pc)
-        })
-    };
+        });
     if let Err(err) = acc_res {
         ctx.handle_error(err, pc);
         true
@@ -444,23 +424,14 @@ unsafe extern "C" fn __bsan_write_impl(
     bor_tag: BorTag,
     alloc_info: *mut AllocInfo,
     pc: Span,
-    checked: bool,
 ) -> bool {
     debug_bsan!("write", ptr, bor_tag, alloc_info);
     let ctx = unsafe { global_ctx() };
     let offset = Size::from_addr(ptr);
     let prov = Provenance { bor_tag, alloc_info };
-    let acc_res = if checked {
-        unsafe {
-            BorrowTracker::for_access_unchecked(prov, offset, access_size, |mut bt| {
-                bt.access(ctx, AccessKind::Write, pc)
-            })
-        }
-    } else {
-        BorrowTracker::for_access(ctx, prov, offset, Some(access_size), |mut bt| {
-            bt.access(ctx, AccessKind::Write, pc)
-        })
-    };
+    let acc_res = BorrowTracker::for_access(ctx, prov, offset, Some(access_size), |mut bt| {
+        bt.access(ctx, AccessKind::Write, pc)
+    });
     if let Err(err) = acc_res {
         ctx.handle_error(err, pc);
         true
@@ -496,17 +467,12 @@ extern "C" fn __bsan_dealloc(
     bor_tag: BorTag,
     alloc_info: *mut AllocInfo,
     pc: Span,
-    checked: bool,
 ) -> bool {
     debug_bsan!("dealloc", ptr, bor_tag, alloc_info);
     let ctx = unsafe { global_ctx() };
     let offset = Size::from_addr(ptr);
     let prov: Provenance = Provenance { bor_tag, alloc_info };
-    let acc_res = if checked {
-        BorrowTracker::for_alloc(prov, |bt| bt.dealloc(ctx, pc))
-    } else {
-        BorrowTracker::for_access(ctx, prov, offset, None, |bt| bt.dealloc(ctx, pc))
-    };
+    let acc_res = BorrowTracker::for_access(ctx, prov, offset, None, |bt| bt.dealloc(ctx, pc));
     if let Err(err) = acc_res {
         ctx.handle_error(err, pc);
         true
