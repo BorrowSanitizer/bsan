@@ -17,7 +17,7 @@ use core::fmt::{self, Debug};
 // actually executed.
 #[cfg(not(test))]
 use core::panic::PanicInfo;
-use core::ptr::{self, NonNull};
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::{mem, slice};
 

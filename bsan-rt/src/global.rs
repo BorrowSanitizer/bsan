@@ -202,17 +202,6 @@ pub unsafe fn init_global_ctx(flags: NonNull<SharedSanitizerFlags>) {
     }
 }
 
-/// Deinitializes the global context object.
-/// # Safety
-/// This function must only be called once: when the program is terminating.
-/// It is marked as `unsafe`, since all other API functions except for `bsan_init` rely
-/// on the assumption that this function has not been called yet.
-#[inline]
-#[allow(unused)]
-pub unsafe fn deinit_global_ctx() {
-    unsafe { drop(ptr::replace(GLOBAL_CTX.0.get(), MaybeUninit::uninit()).assume_init()) };
-}
-
 /// # Safety
 /// The user needs to ensure that the context is initialized, e.g. `bsan_init`
 /// has been called and `bsan_deinit` has not yet been called.
