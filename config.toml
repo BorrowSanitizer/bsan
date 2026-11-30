@@ -2,7 +2,7 @@ source = "nightly"
 
 [nightly]
 url = "https://ci-artifacts.rust-lang.org/rustc-builds/"
-rust_sha = "137d1d49458b73b7b85d2c1599d8730886d65e47"
+rust_sha = "2be539647feed020b47ddbf897b8533d2d8d4c46"
 llvm_sha = "08ec928a5bd1866f4008c8ad216166ca685fd380"
 
 [rolling]
