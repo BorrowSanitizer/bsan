@@ -1,4 +1,5 @@
-use core::ops::{Deref, DerefMut};
+use core::marker::PhantomData;
+use core::ops::Deref;
 use core::ptr::NonNull;
 
 use spin::MutexGuard;
@@ -6,13 +7,95 @@ use spin::MutexGuard;
 use crate::errors::{UBInfo, UBResult};
 use crate::helpers::{AllocRange, Size};
 use crate::sanitizer_common::Span;
-use crate::tree_borrows::data_structures::{AccessType, DedupRangeMap};
+use crate::tree_borrows::data_structures::DedupRangeMap;
 use crate::tree_borrows::diagnostics::AccessCause;
 use crate::tree_borrows::perms::{AccessKind, Permission};
 use crate::tree_borrows::refcount::RefCount;
 use crate::tree_borrows::tree::LocationState;
 use crate::tree_borrows::{IdempotentForeignAccess, NewPermission, Tree, TreeImpl, VisitCounter};
-use crate::{AllocId, AllocInfo, BorTag, GlobalCtx, Provenance, RetagFlags, RetagInfo};
+use crate::{
+    AllocId, AllocInfo, BorTag, GlobalCtx, Provenance, PruneResult, RetagFlags, RetagInfo,
+};
+
+impl GlobalCtx {
+    pub fn access(
+        &self,
+        prov: Provenance,
+        range: AllocRange,
+        kind: AccessKind,
+        span: Span,
+    ) -> UBResult<()> {
+        match BorrowTracker::for_access(self, prov, range)? {
+            Some(bt) => bt.access(kind, span),
+            None => Ok(()),
+        }
+    }
+
+    pub fn retag(
+        &self,
+        prov: &mut Provenance,
+        range: AllocRange,
+        info: RetagInfo<'_>,
+        span: Span,
+    ) -> UBResult<()> {
+        if let Some(bt) = BorrowTracker::for_access(self, *prov, range)? {
+            *prov = bt.retag(info, span)?;
+        }
+        Ok(())
+    }
+
+    pub fn dealloc(&self, prov: Provenance, base_addr: Size, span: Span) -> UBResult<()> {
+        match BorrowTracker::for_dealloc(self, prov, base_addr)? {
+            Some(bt) => bt.dealloc(span),
+            None => Ok(()),
+        }
+    }
+
+    pub fn dealloc_stack(&self, prov: Provenance, span: Span) {
+        if let Some(bt) = BorrowTracker::for_alloc(self, prov) {
+            let _ = bt.dealloc(span);
+        }
+    }
+
+    pub fn expose_tag(&self, prov: Provenance) {
+        if !self.flags.wildcard {
+            return;
+        }
+        if let Some(bt) = BorrowTracker::for_alloc(self, prov) {
+            bt.expose_tag();
+        }
+    }
+
+    pub fn protector_end(&self, prov: Provenance, span: Span) {
+        if let Some(bt) = BorrowTracker::for_alloc(self, prov) {
+            let _ = bt.protector_end(span);
+        }
+    }
+
+    pub fn debug_take_snapshot(&self, prov: Provenance) {
+        if let Some(bt) = BorrowTracker::for_alloc(self, prov) {
+            self.take_snapshot(bt.state.alloc_id, bt.tree().clone());
+        }
+    }
+
+    pub fn debug_print_diff(&self, prov: Provenance) {
+        if let Some(bt) = BorrowTracker::for_alloc(self, prov) {
+            self.with_snapshot(bt.state.alloc_id, |old_tree: &TreeImpl| {
+                bt.tree().print_tree_diff(old_tree);
+            });
+        }
+    }
+
+    pub fn debug_print_tree(&self, prov: Provenance, show_unnamed: bool) {
+        if let Some(bt) = BorrowTracker::for_alloc(self, prov) {
+            bt.tree().print_tree(show_unnamed);
+        }
+    }
+
+    pub fn debug_tree_size(&self, prov: Provenance) -> Option<usize> {
+        BorrowTracker::for_alloc(self, prov).map(|bt| bt.tree().node_count())
+    }
+}
 
 // A dereferenceable pointer to an instance of `AllocInfo`.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -21,11 +104,15 @@ pub struct AllocInfoPtr(NonNull<AllocInfo>);
 
 // A pointer to an instance of `AllocInfo`.
 impl AllocInfoPtr {
-    fn state<'b>(self) -> AllocStateGuard<'b> {
+    pub fn as_ptr(self) -> *mut AllocInfo {
+        self.0.as_ptr()
+    }
+
+    pub fn state<'b>(self) -> MutexGuard<'b, AllocState> {
         // The contents of `AllocInfo` are `Send`, `Sync`, and/or and
         // interior mutable, such that it can always be borrowed here.
         let info: &'b AllocInfo = unsafe { self.0.as_ref() };
-        AllocStateGuard(info.state.lock())
+        info.state.lock()
     }
 }
 
@@ -54,10 +141,10 @@ pub struct AllocState {
     rc: RefCount,
     /// A unique identifier for this allocation, or
     /// zero if it has been deallocated.
-    pub alloc_id: AllocId,
+    alloc_id: AllocId,
     /// The base address of this allocation, or zero
     /// if it has been deallocated.
-    pub base_addr: Size,
+    base_addr: Size,
     /// The tree of permissions associated with this
     /// allocation. This is set to `None` on deallocation.
     tree: Option<TreeImpl>,
@@ -68,6 +155,7 @@ impl Default for AllocState {
         Self { rc: Default::default(), alloc_id: AllocId::ZERO, base_addr: Size::ZERO, tree: None }
     }
 }
+
 impl AllocState {
     pub fn new(root_tag: BorTag, base_addr: Size, size: Size, span: Span) -> Self {
         Self { base_addr, tree: Some(TreeImpl::new(root_tag, size, span)), ..Default::default() }
@@ -97,73 +185,63 @@ impl AllocState {
         self.tree.as_mut().map_or(is_zero, |tree| tree.decrement(tag))
     }
 
-    pub fn rc(&self) -> usize {
-        self.rc.get()
+    pub fn prune(&mut self, ctx: &GlobalCtx, dead_tags: &[BorTag]) -> PruneResult {
+        let absent_from_heap = self.rc.get() == 0;
+        let tree_is_empty = if let Some(tree) = self.tree.as_mut() {
+            tree.remove_dead_tags(ctx, dead_tags)
+        } else {
+            true
+        };
+        // We can only eject metadata with
+        // a zero reference count.
+        if absent_from_heap {
+            if tree_is_empty {
+                PruneResult::Eject
+            } else {
+                PruneResult::Retain
+            }
+        } else {
+            // The tree has a node left on the heap
+            // somewhere, so we can remove it from the
+            // pending set and wait for it to be requeued.
+            PruneResult::Remove
+        }
     }
 
-    /// Returns an immutable reference to the allocation's tree
-    /// without checking to see if the tree still exists.
-    ///
-    /// # Safety
-    /// This can only be called when the `AllocState` is locked,
-    /// after having validated that the allocation's tree is
-    /// initialized.
-    pub unsafe fn tree_unchecked(&self) -> &TreeImpl {
-        debug_assert!(self.tree.is_some());
-        unsafe { self.tree.as_ref().unwrap_unchecked() }
-    }
-
-    /// Returns a mutable reference to the allocation's tree
-    /// without checking to see if the tree still exists.
-    ///
-    /// # Safety
-    /// This can only be called when the `AllocState` is locked,
-    /// after having validated that the allocation's tree is
-    /// initialized.
-    pub unsafe fn tree_unchecked_mut(&mut self) -> &mut TreeImpl {
-        debug_assert!(self.tree.is_some());
-        unsafe { self.tree.as_mut().unwrap_unchecked() }
-    }
-
-    /// Returns an immutable reference to the allocation's tree.
-    pub fn tree_opt(&self) -> Option<&TreeImpl> {
-        self.tree.as_ref()
-    }
-
-    /// Returns a mutable reference to the allocation's tree.
-    pub fn tree_opt_mut(&mut self) -> Option<&mut TreeImpl> {
-        self.tree.as_mut()
-    }
-
-    /// Removes the allocations tree, replacing it with `None` to
-    /// indicate deallocation.
-    fn take_tree(&mut self) -> Option<TreeImpl> {
-        self.tree.take()
+    #[cfg(feature = "debug")]
+    pub(crate) fn summarize(&self) -> crate::AllocInfoSummary {
+        crate::AllocInfoSummary::Valid {
+            alloc_id: self.alloc_id,
+            base_addr: self.base_addr,
+            size: self.tree.as_ref().map_or(Size::ZERO, |tree| tree.size()),
+        }
     }
 }
 
-// A guard over the `AllocState` for an allocation.
-#[derive(Debug)]
-struct AllocStateGuard<'b>(MutexGuard<'b, AllocState>);
-
-impl Deref for AllocStateGuard<'_> {
-    type Target = AllocState;
-    fn deref(&self) -> &AllocState {
-        &self.0
+pub mod state {
+    mod sealed {
+        pub trait Sealed {}
     }
+    pub trait Invariant: sealed::Sealed {}
+    pub enum Locked {}
+    pub enum Live {}
+    pub enum InBounds {}
+
+    impl sealed::Sealed for Locked {}
+    impl sealed::Sealed for Live {}
+    impl sealed::Sealed for InBounds {}
+    impl Invariant for Locked {}
+    impl Invariant for Live {}
+    impl Invariant for InBounds {}
 }
 
-impl DerefMut for AllocStateGuard<'_> {
-    fn deref_mut(&mut self) -> &mut AllocState {
-        &mut self.0
-    }
-}
+use state::{InBounds, Invariant, Live, Locked};
 
 /// A validated "handle" for an allocation metadata object,
 /// which can perform the effects of an access for a particular
 /// range of memory.
-#[derive(Debug)]
-pub struct BorrowTracker<'a> {
+pub struct BorrowTracker<'a, S: Invariant> {
+    ctx: &'a GlobalCtx,
     /// The borrow tag of the permission used to validate the access.
     bor_tag: BorTag,
     /// A pointer to the allocation metadata object associated with the
@@ -173,16 +251,119 @@ pub struct BorrowTracker<'a> {
     range: AllocRange,
     /// The state of the allocation, which must remain locked for the
     /// duration of the access.
-    state: AllocStateGuard<'a>,
+    state: MutexGuard<'a, AllocState>,
+    _invariant: PhantomData<S>,
 }
 
-impl<'b> BorrowTracker<'b> {
+impl<'a> BorrowTracker<'a, Locked> {
+    fn lock(ctx: &'a GlobalCtx, bor_tag: BorTag, alloc_info: AllocInfoPtr) -> Option<Self> {
+        let state = alloc_info.state();
+        let size = state.tree.as_ref()?.size();
+        let range = AllocRange { start: Size::ZERO, size };
+        Some(Self { ctx, bor_tag, alloc_info, range, state, _invariant: PhantomData })
+    }
+
+    pub fn for_alloc(ctx: &'a GlobalCtx, prov: Provenance) -> Option<Self> {
+        debug_assert!(!prov.bor_tag.has_offset());
+        if !prov.bor_tag.is_concrete() {
+            return None;
+        }
+        Self::lock(ctx, prov.bor_tag, prov.alloc_info())
+    }
+
+    fn live(self) -> UBResult<BorrowTracker<'a, Live>> {
+        if self.bor_tag.is_concrete() && !self.tree().contains_tag(self.bor_tag) {
+            return Err(UBInfo::UseAfterFree);
+        }
+        Ok(self.attach())
+    }
+}
+
+impl<'a> BorrowTracker<'a, Live> {
+    fn for_tag(ctx: &'a GlobalCtx, prov: Provenance, range: AllocRange) -> UBResult<Option<Self>> {
+        debug_assert!(!prov.bor_tag.has_offset());
+        let alloc_info = match prov.bor_tag {
+            BorTag::OMNIVALID => return Ok(None),
+            BorTag::INVALID => return Err(UBInfo::UseAfterFree),
+            BorTag::WILDCARD => match ctx.get_exposed_provenance(range) {
+                Some(exposed) => exposed,
+                // We cannot resolve this wildcard access to an exposed
+                // allocation. The access may target an allocation that we
+                // do not track at all (e.g. a global, which has omnivalid
+                // provenance and so is never registered as exposed), so we
+                // permit it to avoid false positives.
+                None => return Ok(None),
+            },
+            _ => prov.alloc_info(),
+        };
+        let bt = BorrowTracker::lock(ctx, prov.bor_tag, alloc_info).ok_or(UBInfo::UseAfterFree)?;
+        bt.live().map(Some)
+    }
+
+    fn within(mut self, range: AllocRange) -> UBResult<BorrowTracker<'a, InBounds>> {
+        let base_addr = self.state.base_addr;
+        let alloc_size = self.tree().size();
+
+        // At this point, we know that we are accessing a valid allocation, but we cannot
+        // tell if our access is in-bounds. It is crucial for this to be a wrapping sub here,
+        // since we want to accurately model the effect of applying an oversized offset on
+        // the allocation.
+        let offset = Size::from_bytes(range.start.bytes().wrapping_sub(base_addr.bytes()));
+        if range.start < base_addr || (offset + range.size > alloc_size) {
+            return Err(UBInfo::AccessOutOfBounds {
+                alloc_id: self.state.alloc_id,
+                access_size: range.size,
+                alloc_size,
+                offset,
+            });
+        }
+        self.range = AllocRange { start: offset, size: range.size };
+        Ok(self.attach())
+    }
+}
+
+impl<'a> BorrowTracker<'a, InBounds> {
+    fn for_access(
+        ctx: &'a GlobalCtx,
+        prov: Provenance,
+        range: AllocRange,
+    ) -> UBResult<Option<Self>> {
+        let res = BorrowTracker::for_tag(ctx, prov, range)
+            .and_then(|bt| bt.map(|bt| bt.within(range)).transpose());
+        match res {
+            Err(_) if range.size == Size::ZERO => Ok(None),
+            res => res,
+        }
+    }
+
+    fn for_dealloc(
+        ctx: &'a GlobalCtx,
+        prov: Provenance,
+        base_addr: Size,
+    ) -> UBResult<Option<Self>> {
+        let start = AllocRange { start: base_addr, size: Size::ZERO };
+        let Some(bt) = BorrowTracker::for_tag(ctx, prov, start)? else { return Ok(None) };
+        let range = AllocRange { start: base_addr, size: bt.range.size };
+        let res = bt.within(range);
+        match res {
+            Err(_) if range.size == Size::ZERO => Ok(None),
+            res => res.map(Some),
+        }
+    }
+}
+
+impl<'a, S: Invariant> BorrowTracker<'a, S> {
+    fn attach<T: Invariant>(self) -> BorrowTracker<'a, T> {
+        let Self { ctx, bor_tag, alloc_info, range, state, _invariant } = self;
+        BorrowTracker { ctx, bor_tag, alloc_info, range, state, _invariant: PhantomData }
+    }
+
     /// Returns an immutable reference to the tree for the allocation being accessed.
     fn tree(&self) -> &TreeImpl {
         // Creating a `BorrowTracker` requires validating that the tree holds an
         // initialized value. This allows us to skip checking for `None` on subsequent
         // accesses.
-        unsafe { self.state.tree_unchecked() }
+        unsafe { self.state.tree.as_ref().unwrap_unchecked() }
     }
 
     /// Returns a mutable reference to the tree for the allocation being accessed.
@@ -190,130 +371,63 @@ impl<'b> BorrowTracker<'b> {
         // Creating a `BorrowTracker` requires validating that the tree holds an
         // initialized value. This allows us to skip checking for `None` on subsequent
         // accesses.
-        unsafe { self.state.tree_unchecked_mut() }
+        unsafe { self.state.tree.as_mut().unwrap_unchecked() }
+    }
+}
+
+impl<S: Invariant> BorrowTracker<'_, S> {
+    fn protector_end(mut self, span: Span) -> UBResult<()> {
+        let visits = VisitCounter::new();
+        let (ctx, tag, alloc_id) = (self.ctx, self.bor_tag, self.state.alloc_id);
+        self.tree_mut().perform_protector_end_access(ctx, tag, alloc_id, span, visits.cell())
     }
 
-    pub fn for_alloc_weak<T, F>(prov: Provenance, f: F) -> T
-    where
-        F: FnOnce(Self) -> T,
-        T: Default,
-    {
-        debug_assert!(!prov.bor_tag.has_offset());
-        let bor_tag = prov.bor_tag;
-        if !bor_tag.is_concrete() {
-            return T::default();
-        }
-        let alloc_info: AllocInfoPtr = unsafe { NonNull::new_unchecked(prov.alloc_info).into() };
-        let state = alloc_info.state();
-        if let Some(tree) = state.tree_opt() {
-            let size = tree.size();
-            let range = AllocRange { start: Size::ZERO, size };
-            f(Self { bor_tag, alloc_info, range, state })
-        } else {
-            T::default()
-        }
-    }
+    fn expose_tag(mut self) {
+        let range = AllocRange { start: self.state.base_addr, size: self.tree().size() };
+        self.ctx.insert_exposed_provenance(range, self.alloc_info);
 
-    pub fn for_access<T, F>(
-        global_ctx: &GlobalCtx,
-        prov: Provenance,
-        start: Size,
-        access_size: Option<Size>,
-        f: F,
-    ) -> UBResult<T>
-    where
-        F: FnOnce(Self) -> UBResult<T>,
-        T: Default,
-    {
-        debug_assert!(!prov.bor_tag.has_offset());
-        if prov.bor_tag == BorTag::OMNIVALID {
-            Ok(T::default())
-        } else if prov.bor_tag == BorTag::INVALID {
-            if access_size == Some(Size::ZERO) {
-                Ok(T::default())
-            } else {
-                Err(UBInfo::UseAfterFree)
-            }
-        } else {
-            let alloc_info: AllocInfoPtr = if prov.bor_tag == BorTag::WILDCARD {
-                let size = access_size.unwrap_or(Size::ZERO);
-                let range = AllocRange { start, size };
-                if let Some(exposed) = global_ctx.get_exposed_provenance(range) {
-                    exposed
-                } else {
-                    // We cannot resolve this wildcard access to an exposed
-                    // allocation. The access may target an allocation that we
-                    // do not track at all (e.g. a global, which has omnivalid
-                    // provenance and so is never registered as exposed), so we
-                    // permit it to avoid false positives.
-                    return Ok(T::default());
-                }
-            } else {
-                debug_assert!(!prov.alloc_info.is_null());
-                unsafe { NonNull::new_unchecked(prov.alloc_info).into() }
-            };
-
-            let state = alloc_info.state();
-            let is_zero_sized_access = access_size == Some(Size::ZERO);
-
-            // If there is no tree for this allocation, then this is a UAF,
-            // unless this is a zero-sized access.
-            let Some(tree) = state.tree_opt() else {
-                return if is_zero_sized_access {
-                    Ok(T::default())
-                } else {
-                    Err(UBInfo::UseAfterFree)
-                };
-            };
-
-            // If the tree does not contain the borrow tag that we are using to
-            // validate the access, then this is also a UAF, unless this is a
-            // zero-sized access, or we have a wildcard tag.
-            if !tree.contains_tag(prov.bor_tag) && prov.bor_tag.is_concrete() {
-                return if is_zero_sized_access {
-                    Ok(T::default())
-                } else {
-                    Err(UBInfo::UseAfterFree)
-                };
-            }
-
-            let alloc_id = state.alloc_id;
-            let base_addr = state.base_addr;
-            let alloc_size = tree.size();
-            let access_size = access_size.unwrap_or(alloc_size);
-
-            // At this point, we know that we are accessing a valid allocation, but we cannot
-            // tell if our access is in-bounds. It is crucial for this to be a wrapping sub here,
-            // since we want to accurately model the effect of applying an oversized offset on
-            // the allocation.
-            let offset = Size::from_bytes(start.bytes().wrapping_sub(base_addr.bytes()));
-            if start < base_addr || (offset + access_size > alloc_size) {
-                return if access_size != Size::ZERO {
-                    Err(UBInfo::AccessOutOfBounds { alloc_id, access_size, alloc_size, offset })
-                } else {
-                    Ok(T::default())
-                };
-            }
-
-            let range = AllocRange { start: offset, size: access_size };
-            f(Self { bor_tag: prov.bor_tag, alloc_info, range, state })
+        let tag = self.bor_tag;
+        let tree = self.tree_mut();
+        if tree.contains_tag(tag) {
+            let protected = tree.get_protector_kind(tag).is_some();
+            tree.expose_tag(tag, protected);
         }
     }
 
-    pub fn retag(
-        &mut self,
-        global_ctx: &GlobalCtx,
-        retag_info: RetagInfo<'_>,
-        span: Span,
-    ) -> UBResult<Provenance> {
+    fn dealloc(mut self, span: Span) -> UBResult<()> {
+        let visits = VisitCounter::new();
+        let (ctx, tag) = (self.ctx, self.bor_tag);
+        let (alloc_id, base_addr) = (self.state.alloc_id, self.state.base_addr);
+        let mut tree = unsafe { self.state.tree.take().unwrap_unchecked() };
+        let size = tree.size();
+        let range = AllocRange { start: Size::ZERO, size };
+        tree.dealloc(ctx, tag, range, alloc_id, span, visits.cell())?;
+        ctx.remove_exposed_provenance(AllocRange { start: base_addr, size }, true);
+        Ok(())
+    }
+}
+
+impl BorrowTracker<'_, InBounds> {
+    fn access(mut self, access_kind: AccessKind, span: Span) -> UBResult<()> {
+        let visits = VisitCounter::new();
+        let (ctx, tag, range, alloc_id) = (self.ctx, self.bor_tag, self.range, self.state.alloc_id);
+        self.tree_mut().perform_access(
+            ctx,
+            tag,
+            range,
+            access_kind,
+            AccessCause::Explicit(access_kind),
+            alloc_id,
+            span,
+            visits.cell(),
+        )
+    }
+
+    fn retag(mut self, retag_info: RetagInfo<'_>, span: Span) -> UBResult<Provenance> {
+        let ctx = self.ctx;
         let alloc_id = self.state.alloc_id;
         let parent_tag = self.bor_tag;
         let new_tag = BorTag::default();
-        // A wildcard parent is never present in the tree: retagging it adds
-        // the new tag as a fresh wildcard root instead.
-        if !(parent_tag == BorTag::WILDCARD) && !self.tree().contains_tag(parent_tag) {
-            return Err(UBInfo::UseAfterFree);
-        }
         let new_perm: NewPermission = NewPermission::new(retag_info);
 
         let protected = new_perm.protector.is_some();
@@ -374,7 +488,7 @@ impl<'b> BorrowTracker<'b> {
 
                 // Perform the access (update the Tree Borrows FSM)
                 self.tree_mut().perform_access(
-                    global_ctx,
+                    ctx,
                     parent_tag,
                     range_in_alloc,
                     access_kind,
@@ -397,112 +511,6 @@ impl<'b> BorrowTracker<'b> {
             span,
         )?;
 
-        Ok(Provenance { alloc_info: self.alloc_info.0.as_ptr(), bor_tag: new_tag })
-    }
-
-    pub fn protector_end(&mut self, global_ctx: &GlobalCtx, span: Span) -> UBResult<()> {
-        let visits = VisitCounter::new();
-        let tag = self.bor_tag;
-        let alloc_id = self.state.alloc_id;
-        self.tree_mut().perform_protector_end_access(global_ctx, tag, alloc_id, span, visits.cell())
-    }
-
-    /// Increments the reference count, returning `true` if the count went from
-    /// zero to one.
-    pub fn increment(prov: Provenance) -> bool {
-        if prov.bor_tag.is_concrete() {
-            debug_assert!(!prov.alloc_info.is_null());
-            let alloc_info: AllocInfoPtr =
-                unsafe { NonNull::new_unchecked(prov.alloc_info).into() };
-            return alloc_info.state().increment(prov.bor_tag);
-        }
-        false
-    }
-
-    /// Decrements the reference count, returning `true` if the count reached
-    /// zero.
-    pub fn decrement(prov: Provenance) -> bool {
-        if prov.bor_tag.is_concrete() {
-            debug_assert!(!prov.alloc_info.is_null());
-            let alloc_info: AllocInfoPtr =
-                unsafe { NonNull::new_unchecked(prov.alloc_info).into() };
-            return alloc_info.state().decrement(prov.bor_tag);
-        }
-        false
-    }
-
-    pub fn access(
-        &mut self,
-        global_ctx: &GlobalCtx,
-        access_kind: AccessKind,
-        span: Span,
-    ) -> UBResult<()> {
-        let visits = VisitCounter::new();
-        let (tag, range) = (self.bor_tag, self.range);
-        let alloc_id = self.state.alloc_id;
-        self.tree_mut().perform_access(
-            global_ctx,
-            tag,
-            range,
-            access_kind,
-            AccessCause::Explicit(access_kind),
-            alloc_id,
-            span,
-            visits.cell(),
-        )
-    }
-
-    pub fn dealloc(mut self, global_ctx: &GlobalCtx, span: Span) -> UBResult<()> {
-        let visits = VisitCounter::new();
-        let alloc_id = self.state.alloc_id;
-        let base_addr = self.state.base_addr;
-        let mut tree = unsafe { self.state.take_tree().unwrap_unchecked() };
-        let size = tree.size();
-        let range = AllocRange { start: Size::ZERO, size };
-        tree.dealloc(global_ctx, self.bor_tag, range, alloc_id, span, visits.cell())?;
-        global_ctx.remove_exposed_provenance(AllocRange { start: base_addr, size }, true);
-        Ok(())
-    }
-
-    pub fn expose_tag(&mut self, global_ctx: &GlobalCtx) -> UBResult<()> {
-        if !global_ctx.flags.wildcard {
-            return Ok(());
-        }
-        let tag = self.bor_tag;
-        let range = AllocRange { start: self.state.base_addr, size: self.tree().size() };
-
-        // Ranges in the mapping must be non-empty, and a wildcard access can
-        // never resolve to a zero-sized allocation anyway.
-        if range.size > Size::ZERO {
-            let mut exposed = global_ctx.exposed_provenance();
-            if let AccessType::Empty(pos) = exposed.access_type(range) {
-                exposed.insert_at_pos(pos, range, self.alloc_info);
-            }
-        }
-
-        let tree = self.tree_mut();
-        if tree.contains_tag(tag) {
-            let protected = tree.get_protector_kind(tag).is_some();
-            tree.expose_tag(tag, protected);
-        }
-        Ok(())
-    }
-
-    pub fn debug_take_snapshot(&self, ctx: &GlobalCtx) {
-        ctx.take_snapshot(self.state.alloc_id, self.tree().clone());
-    }
-
-    pub fn debug_print_diff(&self, ctx: &GlobalCtx) {
-        ctx.with_snapshot(self.state.alloc_id, |old_tree: &TreeImpl| {
-            self.tree().print_tree_diff(old_tree);
-        });
-    }
-
-    pub fn debug_print_tree(&self, show_unnamed: bool) {
-        self.tree().print_tree(show_unnamed);
-    }
-
-    pub fn debug_tree_size(&self) -> usize {
-        self.tree().node_count()
+        Ok(Provenance { alloc_info: self.alloc_info.as_ptr(), bor_tag: new_tag })
     }
 }

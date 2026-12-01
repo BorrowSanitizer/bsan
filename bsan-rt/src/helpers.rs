@@ -84,6 +84,10 @@ pub struct AllocRange {
 }
 
 impl AllocRange {
+    pub fn for_access<T>(ptr: *mut T, size: Size) -> Self {
+        Self { start: Size::from_addr(ptr), size }
+    }
+
     #[inline]
     pub fn end(self) -> Size {
         self.start + self.size

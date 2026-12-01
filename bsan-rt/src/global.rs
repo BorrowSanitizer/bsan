@@ -1,32 +1,15 @@
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
-use core::ops::{Deref, DerefMut};
 use core::ptr::NonNull;
 
-use spin::{RwLock, RwLockWriteGuard};
+use spin::RwLock;
 
-use crate::errors::UBInfo;
+use crate::errors::UBResult;
 use crate::helpers::FxHashMap;
 use crate::sanitizer_common::{Bridge, SharedSanitizerFlags};
 use crate::tree_borrows::data_structures::{AccessType, RangeObjectMap};
 use crate::tree_borrows::TreeImpl;
 use crate::*;
-
-pub struct ExposedProvenance<'a>(RwLockWriteGuard<'a, RangeObjectMap<AllocInfoPtr>>);
-
-impl Deref for ExposedProvenance<'_> {
-    type Target = RangeObjectMap<AllocInfoPtr>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for ExposedProvenance<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 
 /// Every action that requires a heap allocation must be performed through a
 /// globally accessible, singleton instance of `GlobalCtx`. Initializing or
@@ -53,8 +36,14 @@ impl GlobalCtx {
         }
     }
 
-    pub fn exposed_provenance(&self) -> ExposedProvenance<'_> {
-        ExposedProvenance(self.exposed_provenance.write())
+    pub fn report<T>(&self, res: UBResult<T>, span: Span) -> bool {
+        match res {
+            Ok(_) => false,
+            Err(err) => {
+                Bridge::prepare_error(err, span);
+                true
+            }
+        }
     }
 
     pub fn get_exposed_provenance(&self, range: AllocRange) -> Option<AllocInfoPtr> {
@@ -73,6 +62,18 @@ impl GlobalCtx {
             AccessType::ImperfectlyOverlapping(range) => {
                 (range.len() == 1).then(|| exposed[range.start])
             }
+        }
+    }
+
+    pub fn insert_exposed_provenance(&self, range: AllocRange, alloc_info: AllocInfoPtr) {
+        // Ranges in the mapping must be non-empty, and a wildcard access can
+        // never resolve to a zero-sized allocation anyway.
+        if !self.flags.wildcard || range.size == Size::ZERO {
+            return;
+        }
+        let mut exposed = self.exposed_provenance.write();
+        if let AccessType::Empty(pos) = exposed.access_type(range) {
+            exposed.insert_at_pos(pos, range, alloc_info);
         }
     }
 
@@ -120,10 +121,6 @@ impl GlobalCtx {
         let res = f();
         drop(write);
         res
-    }
-
-    pub fn handle_error(&self, ub_info: UBInfo, pc: Span) {
-        Bridge::prepare_error(ub_info, pc);
     }
 
     pub fn take_snapshot(&self, alloc_id: AllocId, tree: TreeImpl) {

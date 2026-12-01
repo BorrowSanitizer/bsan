@@ -7,7 +7,7 @@ use core::{fmt, ptr, slice};
 
 use crate::errors::{ErrorFormatContext, UBInfo};
 
-/// Thread-local slot for a boxed `(UBInfo, Span)` set by `handle_error` and
+/// Thread-local slot for a boxed `(UBInfo, Span)` set by `GlobalCtx::report` and
 /// consumed by `__bsan_format_pending_ub` once the C++ side has captured the
 /// stack and located the first user-code frame.
 #[thread_local]
