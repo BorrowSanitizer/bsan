@@ -6,7 +6,7 @@ use super::perms::AccessKind;
 use super::tree::{AccessRelatedness, Node};
 use super::EagerTree;
 #[cfg(feature = "expensive-consistency-checks")]
-use crate::borrow_tracker::GlobalState;
+use crate::alloc_guard::GlobalState;
 use crate::BorTag;
 
 /// Represents the maximum access level that is possible.

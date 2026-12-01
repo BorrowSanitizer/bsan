@@ -4,9 +4,8 @@ use core::ptr::NonNull;
 
 use spin::RwLock;
 
-use crate::errors::UBResult;
 use crate::helpers::FxHashMap;
-use crate::sanitizer_common::{Bridge, SharedSanitizerFlags};
+use crate::sanitizer_common::SharedSanitizerFlags;
 use crate::tree_borrows::data_structures::{AccessType, RangeObjectMap};
 use crate::tree_borrows::TreeImpl;
 use crate::*;
@@ -24,7 +23,7 @@ use crate::*;
 pub struct GlobalCtx {
     snapshots: RwLock<FxHashMap<AllocId, TreeImpl>>,
     exposed_provenance: RwLock<RangeObjectMap<AllocInfoPtr>>,
-    pub flags: SharedSanitizerFlags,
+    pub(crate) flags: SharedSanitizerFlags,
 }
 
 impl GlobalCtx {
@@ -33,16 +32,6 @@ impl GlobalCtx {
             snapshots: RwLock::new(FxHashMap::default()),
             exposed_provenance: RwLock::new(RangeObjectMap::new()),
             flags: flags.clone(),
-        }
-    }
-
-    pub fn report<T>(&self, res: UBResult<T>, span: Span) -> bool {
-        match res {
-            Ok(_) => false,
-            Err(err) => {
-                Bridge::prepare_error(err, span);
-                true
-            }
         }
     }
 

@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use core::cmp::max;
 
 use crate::helpers::{FxHashMap, Size};
-use crate::sanitizer_common::{Bridge, Symbol};
+use crate::sanitizer_common::{Bridge, Span, Symbol};
 use crate::tree_borrows::diagnostics::TreeBorrowsUb;
 use crate::AllocId;
 
@@ -20,6 +20,22 @@ impl From<TreeBorrowsUb> for UBInfo {
 }
 
 pub type UBResult<T> = Result<T, UBInfo>;
+
+pub trait Report {
+    fn report(self, span: Span) -> bool;
+}
+
+impl<T> Report for UBResult<T> {
+    fn report(self, span: Span) -> bool {
+        match self {
+            Ok(_) => false,
+            Err(err) => {
+                Bridge::prepare_error(err, span);
+                true
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct ErrorFormatContext {

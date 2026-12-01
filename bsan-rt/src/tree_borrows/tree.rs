@@ -1586,7 +1586,6 @@ impl Tree for EagerTree {
         self.tag_mapping
             .get(&tag)
             .and_then(|idx| self.nodes.get_mut(idx))
-            // Safety: the tree is locked when this operation occurs.
             .map(|node| node.refcount.decrement())
             .unwrap_or(false)
     }

@@ -8,6 +8,7 @@ impl RefCount {
     /// Returns `true` if the count transitioned from zero to one.
     pub fn increment(&mut self) -> bool {
         let count = self.0;
+        debug_assert!(count < usize::MAX, "RefCount overflow");
         let was_zero = count == 0;
         self.0 += 1;
         was_zero
@@ -16,6 +17,7 @@ impl RefCount {
     /// Decrements the reference count.
     /// Returns `true` if the count reached zero.
     pub fn decrement(&mut self) -> bool {
+        debug_assert!(self.0 > 0, "`RefCount` decremented below zero");
         self.0 -= 1;
         self.0 == 0
     }
