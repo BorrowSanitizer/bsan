@@ -52,7 +52,7 @@ impl Provenance {
 
     /// Deallocates the heap object with this provenance.
     pub fn dealloc_heap(self, ctx: &GlobalCtx, base_addr: Size, span: Span) -> UBResult<()> {
-        match AccessGuard::for_dealloc(ctx, self, base_addr.into())? {
+        match AccessGuard::for_dealloc(ctx, self, base_addr)? {
             Some(guard) => guard.dealloc(span),
             None => Ok(()),
         }
@@ -186,7 +186,7 @@ pub struct AllocInfoInner {
     live: Option<AllocState>,
 }
 
-/// An allocation that has been validated as live.
+/// The state of a live allocation.
 #[derive(Debug)]
 pub struct AllocState {
     /// A unique identifier for this lifetime of the allocation.

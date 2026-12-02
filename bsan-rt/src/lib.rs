@@ -165,7 +165,7 @@ pub struct Provenance {
     alloc_info: *mut AllocInfo,
 }
 
-/// Metadata associated with an allocation.
+/// A wrapper for metadata associated with an allocation.
 pub struct AllocInfo(Mutex<AllocInfoInner>);
 
 impl AllocInfo {
