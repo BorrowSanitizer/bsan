@@ -253,6 +253,7 @@ unsafe extern "C" fn __bsan_retag_impl(
     pc: Span,
 ) -> bool {
     debug_bsan!("retag", ptr, bor_tag, alloc_info);
+    // The global context must be initialized.
     let ctx = unsafe { global_ctx() };
     let opt_slice = |opt_ptr: Option<NonNull<[Size; 2]>>, len| -> Option<_> {
         opt_ptr.map(|ptr| unsafe { slice::from_raw_parts(ptr.as_ptr(), len) })
@@ -507,5 +508,5 @@ extern "C" fn __bsan_print_diff(bor_tag: BorTag, alloc_info: *mut AllocInfo) {
 #[panic_handler]
 fn panic(info: &PanicInfo<'_>) -> ! {
     eprintln!("The BorrowSanitizer runtime panicked! {:?}", info);
-    loop {}
+    unsafe { libc::abort() }
 }

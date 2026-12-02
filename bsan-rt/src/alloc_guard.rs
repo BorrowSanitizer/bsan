@@ -20,16 +20,14 @@ impl Provenance {
     /// this provenance value, if it has a concrete tag. This returns `None`
     /// for all other provenance values.
     fn alloc_info(self) -> Option<AllocInfoPtr> {
-        debug_assert!(!self.alloc_info.is_null());
         self.bor_tag
             .is_concrete()
-            .then_some(unsafe { NonNull::new_unchecked(self.alloc_info) }.into())
+            .then(|| unsafe { NonNull::new_unchecked(self.alloc_info) }.into())
     }
 
     /// # Safety
     /// This provenance value must have a concrete borrow tag.
     unsafe fn alloc_info_unchecked(self) -> AllocInfoPtr {
-        debug_assert!(self.bor_tag.is_concrete());
         unsafe { self.alloc_info().unwrap_unchecked() }
     }
 
