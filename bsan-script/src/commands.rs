@@ -8,10 +8,10 @@ use cmake::Config;
 use path_macro::path;
 use xshell::cmd;
 
+use crate::Command;
 use crate::env::{BsanEnv, Mode};
 use crate::stats::*;
 use crate::utils::{cmdq, install_git_hooks};
-use crate::Command;
 
 impl Command {
     pub fn exec(
@@ -27,36 +27,34 @@ impl Command {
             Command::Setup => Self::setup(env),
             Command::Clean => Self::clean(env),
             Command::CI { args, allow_unsafe_deps } => Self::ci(env, &args, allow_unsafe_deps),
-            Command::Doc { components, args } => {
-                components.iter().try_for_each(|c| c.doc(env, &args))
-            }
+            Command::Doc { components, args } =>
+                components.iter().try_for_each(|c| c.doc(env, &args)),
             Command::Bin { binary_name, args } => Self::bin(env, binary_name, &args),
             Command::Opt { args } => Self::opt(env, &args),
             Command::Fmt { check } => Self::fmt(env, check),
-            Command::Build { components, args } => components.iter().try_for_each(|c| {
-                c.build(env, &args)?;
-                Ok(())
-            }),
-            Command::Check { components, args } => components.iter().try_for_each(|c| {
-                c.check(env, &args)?;
-                Ok(())
-            }),
-            Command::Clippy { components, args } => {
-                components.iter().try_for_each(|c| c.clippy(env, &args))
-            }
-            Command::Test { components, args } => {
-                components.iter().try_for_each(|c| c.test(env, &args))
-            }
-            Command::Install { components, args } => {
-                components.iter().try_for_each(|c| c.install(env, &args))
-            }
-            Command::UI { bless, keep_sysroot, allow_unsafe_deps, libcxx, filters } => {
-                Self::ui(env, bless, keep_sysroot, allow_unsafe_deps, libcxx, &filters)
-            }
-            Command::Miri { components, args } => components.iter().try_for_each(|c| {
-                c.miri(env, &args)?;
-                Ok(())
-            }),
+            Command::Build { components, args } =>
+                components.iter().try_for_each(|c| {
+                    c.build(env, &args)?;
+                    Ok(())
+                }),
+            Command::Check { components, args } =>
+                components.iter().try_for_each(|c| {
+                    c.check(env, &args)?;
+                    Ok(())
+                }),
+            Command::Clippy { components, args } =>
+                components.iter().try_for_each(|c| c.clippy(env, &args)),
+            Command::Test { components, args } =>
+                components.iter().try_for_each(|c| c.test(env, &args)),
+            Command::Install { components, args } =>
+                components.iter().try_for_each(|c| c.install(env, &args)),
+            Command::UI { bless, keep_sysroot, allow_unsafe_deps, libcxx, filters } =>
+                Self::ui(env, bless, keep_sysroot, allow_unsafe_deps, libcxx, &filters),
+            Command::Miri { components, args } =>
+                components.iter().try_for_each(|c| {
+                    c.miri(env, &args)?;
+                    Ok(())
+                }),
             Command::Inst { file, debug, args } => Self::inst(env, file, debug, &args),
             Command::Fix { keep_sysroot } => Self::fix(env, keep_sysroot),
             Command::Stats => Self::stats(env),
@@ -433,11 +431,7 @@ macro_rules! impl_component {
             }
 
             fn install(&self, env: &mut BsanEnv, args: &[String]) -> Result<()> {
-                if $should_install {
-                    env.install(self.artifact(env), args)
-                } else {
-                    Ok(())
-                }
+                if $should_install { env.install(self.artifact(env), args) } else { Ok(()) }
             }
 
             fn check(&self, env: &mut BsanEnv, args: &[String]) -> Result<()> {
@@ -449,11 +443,7 @@ macro_rules! impl_component {
             }
 
             fn miri(&self, env: &mut BsanEnv, args: &[String]) -> Result<()> {
-                if $should_miri {
-                    env.miri(self.artifact(env), args)
-                } else {
-                    Ok(())
-                }
+                if $should_miri { env.miri(self.artifact(env), args) } else { Ok(()) }
             }
         }
     };

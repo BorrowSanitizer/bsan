@@ -2,12 +2,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cmp::max;
 
-use hashbrown::HashMap;
-
-use crate::helpers::Size;
-use crate::sanitizer_common::{Bridge, Symbol};
-use crate::tree_borrows::diagnostics::TreeBorrowsUb;
 use crate::AllocId;
+use crate::helpers::{FxHashMap, Size};
+use crate::sanitizer_common::{Bridge, Span, Symbol};
+use crate::tree_borrows::diagnostics::TreeBorrowsUb;
 
 pub enum UBInfo {
     AccessOutOfBounds { alloc_id: AllocId, access_size: Size, offset: Size, alloc_size: Size },
@@ -23,21 +21,37 @@ impl From<TreeBorrowsUb> for UBInfo {
 
 pub type UBResult<T> = Result<T, UBInfo>;
 
+pub trait Report {
+    fn report(self, span: Span) -> bool;
+}
+
+impl<T> Report for UBResult<T> {
+    fn report(self, span: Span) -> bool {
+        match self {
+            Ok(_) => false,
+            Err(err) => {
+                Bridge::prepare_error(err, span);
+                true
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ErrorFormatContext {
-    file_cache: HashMap<String, String>,
+    file_cache: FxHashMap<String, String>,
 }
 
 impl ErrorFormatContext {
     pub fn display_ub(&mut self, info: UBInfo, symbol: Symbol, origin: Option<Symbol>) -> String {
         let mut result = String::from("Undefined Behavior: ");
         let message = match info {
-            UBInfo::UseAfterFree => {
-                "trying to access an allocation that has been freed.\n".to_string()
-            }
-            UBInfo::AccessOutOfBounds { alloc_id, access_size, alloc_size, offset } => format!(
-                "an access of size {access_size:x}b at offset 0x{offset:x} is out of bounds for {alloc_id:?} of size {alloc_size:x}b.\n"
-            ),
+            UBInfo::UseAfterFree =>
+                "trying to access an allocation that has been freed.\n".to_string(),
+            UBInfo::AccessOutOfBounds { alloc_id, access_size, alloc_size, offset } =>
+                format!(
+                    "an access of size {access_size:x}b at offset 0x{offset:x} is out of bounds for {alloc_id:?} of size {alloc_size:x}b.\n"
+                ),
             UBInfo::AliasingViolation(error) => {
                 result.push_str(&self.display_tree_error(error, symbol, origin));
                 return result;

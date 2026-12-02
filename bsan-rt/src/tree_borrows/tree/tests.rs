@@ -3,17 +3,19 @@
 #![cfg(test)]
 use std::fmt;
 
-use super::super::exhaustive::{precondition, Exhaustive};
+use super::super::exhaustive::{Exhaustive, precondition};
 use super::*;
 use crate::helpers::FxHashSet;
 
 impl Exhaustive for LocationState {
     fn exhaustive() -> Box<dyn Iterator<Item = Self>> {
         // We keep `latest_foreign_access` at `None` as that's just a cache.
-        Box::new(<(Permission, bool)>::exhaustive().map(|(permission, accessed)| Self {
-            permission,
-            accessed,
-            idempotent_foreign_access: IdempotentForeignAccess::default(),
+        Box::new(<(Permission, bool)>::exhaustive().map(|(permission, accessed)| {
+            Self {
+                permission,
+                accessed,
+                idempotent_foreign_access: IdempotentForeignAccess::default(),
+            }
         }))
     }
 }
@@ -68,27 +70,15 @@ fn all_read_accesses_commute() {
 }
 
 fn as_foreign_or_child(related: AccessRelatedness) -> &'static str {
-    if related.is_foreign() {
-        "foreign"
-    } else {
-        "child"
-    }
+    if related.is_foreign() { "foreign" } else { "child" }
 }
 
 fn as_protected(b: bool) -> &'static str {
-    if b {
-        " (protected)"
-    } else {
-        ""
-    }
+    if b { " (protected)" } else { "" }
 }
 
 fn as_lazy_or_accessed(b: bool) -> &'static str {
-    if b {
-        "accessed"
-    } else {
-        "lazy"
-    }
+    if b { "accessed" } else { "lazy" }
 }
 
 /// Test that tree compacting (as performed by the GC) is sound.
@@ -343,16 +333,18 @@ mod spurious_read {
         fn rel_pair(self, xy_rel: RelPosXY) -> (AccessRelatedness, AccessRelatedness) {
             use AccessRelatedness::*;
             match xy_rel {
-                RelPosXY::MutuallyForeign => match self {
-                    PtrSelector::X => (LocalAccess, ForeignAccess),
-                    PtrSelector::Y => (ForeignAccess, LocalAccess),
-                    PtrSelector::Other => (ForeignAccess, ForeignAccess),
-                },
-                RelPosXY::XChildY => match self {
-                    PtrSelector::X => (LocalAccess, LocalAccess),
-                    PtrSelector::Y => (ForeignAccess, LocalAccess),
-                    PtrSelector::Other => (ForeignAccess, ForeignAccess),
-                },
+                RelPosXY::MutuallyForeign =>
+                    match self {
+                        PtrSelector::X => (LocalAccess, ForeignAccess),
+                        PtrSelector::Y => (ForeignAccess, LocalAccess),
+                        PtrSelector::Other => (ForeignAccess, ForeignAccess),
+                    },
+                RelPosXY::XChildY =>
+                    match self {
+                        PtrSelector::X => (LocalAccess, LocalAccess),
+                        PtrSelector::Y => (ForeignAccess, LocalAccess),
+                        PtrSelector::Other => (ForeignAccess, ForeignAccess),
+                    },
             }
         }
     }
@@ -572,11 +564,8 @@ mod spurious_read {
     impl Exhaustive for LocStateProtPair {
         fn exhaustive() -> Box<dyn Iterator<Item = Self>> {
             Box::new(<[LocStateProt; 2]>::exhaustive().flat_map(|[x, y]| {
-                RelPosXY::exhaustive().map(move |xy_rel| Self {
-                    x: x.clone(),
-                    y: y.clone(),
-                    xy_rel,
-                })
+                RelPosXY::exhaustive()
+                    .map(move |xy_rel| Self { x: x.clone(), y: y.clone(), xy_rel })
             }))
         }
     }

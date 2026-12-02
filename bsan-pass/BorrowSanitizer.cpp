@@ -613,17 +613,16 @@ void BorrowSanitizer::initializeCallbacks(Module &M,
 
   BsanFuncRetag = M.getOrInsertFunction(
       BSAN("retag"), AL, IRB.getVoidTy(), PtrTy, IntptrTy, Int8Ty, PtrTy,
-      IntptrTy, PtrTy, IntptrTy, IntptrTy, PtrTy, PtrTy, BoolTy);
+      IntptrTy, PtrTy, IntptrTy, IntptrTy, PtrTy, PtrTy);
 
   BsanFuncPopFrame = M.getOrInsertFunction(
       BSAN("pop_frame"), AL, IRB.getVoidTy(), PtrTy, IntptrTy, IntptrTy);
 
   BsanFuncRead = M.getOrInsertFunction(BSAN("read"), AL, IRB.getVoidTy(), PtrTy,
-                                       IntptrTy, IntptrTy, PtrTy, BoolTy);
+                                       IntptrTy, IntptrTy, PtrTy);
 
-  BsanFuncWrite =
-      M.getOrInsertFunction(BSAN("write"), AL, IRB.getVoidTy(), PtrTy, IntptrTy,
-                            IntptrTy, PtrTy, BoolTy);
+  BsanFuncWrite = M.getOrInsertFunction(BSAN("write"), AL, IRB.getVoidTy(),
+                                        PtrTy, IntptrTy, IntptrTy, PtrTy);
 
   BsanFuncAllocStack =
       M.getOrInsertFunction(BSAN("alloc_stack"), AL, IRB.getVoidTy(), PtrTy,
@@ -2045,8 +2044,7 @@ private:
     Value *Slot = allocStackSlot(IRB, RI.isProtected());
     IRB.CreateCall(BS.BsanFuncRetag,
                    {SrcAddr, RI.Size, RI.Perms, RI.ImArray, ImArrayLen,
-                    RI.PinArray, PinArrayLen, SrcProv.Tag, SrcProv.Info, Slot,
-                    IRB.getInt1(false)});
+                    RI.PinArray, PinArrayLen, SrcProv.Tag, SrcProv.Info, Slot});
     ProvenancePtr SlotPtr = ProvenancePtr::getPtr(BS, IRB, Slot);
     Provenance RetaggedProv = SlotPtr.load(BS, IRB);
 
@@ -2065,8 +2063,7 @@ private:
       Value *Dest = allocStackSlot(IRB, RI.isProtected());
       IRB.CreateCall(BS.BsanFuncRetag,
                      {Ptr, RI.Size, RI.Perms, RI.ImArray, ImArrayLen,
-                      RI.PinArray, PinArrayLen, Prov->Tag, Prov->Info, Dest,
-                      IRB.getInt1(false)});
+                      RI.PinArray, PinArrayLen, Prov->Tag, Prov->Info, Dest});
       ProvenancePtr DestPtr = ProvenancePtr::getPtr(BS, IRB, Dest);
       ProvMap.setProvenance(&CB, DestPtr.load(BS, IRB));
     }
@@ -2558,18 +2555,13 @@ private:
 
   void insertReadCheck(IRBuilder<> &IRB, Value *Ptr, Value *Size) {
     if (auto Prov = getProvenance(IRB.GetInsertBlock(), Ptr)) {
-      // SafeStack-safe allocas are never instrumented, so any access that
-      // reaches here needs the full borrow-tracking check (`checked = false`).
-      // The runtime retains the unchecked fast path for future use.
-      IRB.CreateCall(BS.BsanFuncRead,
-                     {Ptr, Size, Prov->Tag, Prov->Info, IRB.getInt1(false)});
+      IRB.CreateCall(BS.BsanFuncRead, {Ptr, Size, Prov->Tag, Prov->Info});
     }
   }
 
   void insertWriteCheck(IRBuilder<> &IRB, Value *Ptr, Value *Size) {
     if (auto Prov = getProvenance(IRB.GetInsertBlock(), Ptr)) {
-      IRB.CreateCall(BS.BsanFuncWrite,
-                     {Ptr, Size, Prov->Tag, Prov->Info, IRB.getInt1(false)});
+      IRB.CreateCall(BS.BsanFuncWrite, {Ptr, Size, Prov->Tag, Prov->Info});
     }
   }
 

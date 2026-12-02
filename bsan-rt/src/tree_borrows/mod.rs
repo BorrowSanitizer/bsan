@@ -78,11 +78,7 @@ impl NewPermission {
                 }
             // Shared references
             } else {
-                if frozen {
-                    Permission::new_frozen()
-                } else {
-                    Permission::new_cell()
-                }
+                if frozen { Permission::new_frozen() } else { Permission::new_cell() }
             }
         };
 

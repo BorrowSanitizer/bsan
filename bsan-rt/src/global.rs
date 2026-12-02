@@ -1,32 +1,14 @@
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
-use core::ops::{Deref, DerefMut};
 use core::ptr::NonNull;
 
-use spin::{RwLock, RwLockWriteGuard};
+use spin::RwLock;
 
-use crate::errors::UBInfo;
 use crate::helpers::FxHashMap;
-use crate::sanitizer_common::{Bridge, SharedSanitizerFlags};
-use crate::tree_borrows::data_structures::{AccessType, RangeObjectMap};
+use crate::sanitizer_common::SharedSanitizerFlags;
 use crate::tree_borrows::TreeImpl;
+use crate::tree_borrows::data_structures::{AccessType, RangeObjectMap};
 use crate::*;
-
-pub struct ExposedProvenance<'a>(RwLockWriteGuard<'a, RangeObjectMap<AllocInfoPtr>>);
-
-impl Deref for ExposedProvenance<'_> {
-    type Target = RangeObjectMap<AllocInfoPtr>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for ExposedProvenance<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 
 /// Every action that requires a heap allocation must be performed through a
 /// globally accessible, singleton instance of `GlobalCtx`. Initializing or
@@ -41,7 +23,7 @@ impl DerefMut for ExposedProvenance<'_> {
 pub struct GlobalCtx {
     snapshots: RwLock<FxHashMap<AllocId, TreeImpl>>,
     exposed_provenance: RwLock<RangeObjectMap<AllocInfoPtr>>,
-    pub flags: SharedSanitizerFlags,
+    pub(crate) flags: SharedSanitizerFlags,
 }
 
 impl GlobalCtx {
@@ -51,10 +33,6 @@ impl GlobalCtx {
             exposed_provenance: RwLock::new(RangeObjectMap::new()),
             flags: flags.clone(),
         }
-    }
-
-    pub fn exposed_provenance(&self) -> ExposedProvenance<'_> {
-        ExposedProvenance(self.exposed_provenance.write())
     }
 
     pub fn get_exposed_provenance(&self, range: AllocRange) -> Option<AllocInfoPtr> {
@@ -70,9 +48,20 @@ impl GlobalCtx {
         match exposed.access_type(range) {
             AccessType::PerfectlyOverlapping(ix) => Some(exposed[ix]),
             AccessType::Empty(_) => None,
-            AccessType::ImperfectlyOverlapping(range) => {
-                (range.len() == 1).then(|| exposed[range.start])
-            }
+            AccessType::ImperfectlyOverlapping(range) =>
+                (range.len() == 1).then(|| exposed[range.start]),
+        }
+    }
+
+    pub fn insert_exposed_provenance(&self, range: AllocRange, alloc_info: AllocInfoPtr) {
+        // Ranges in the mapping must be non-empty, and a wildcard access can
+        // never resolve to a zero-sized allocation anyway.
+        if !self.flags.wildcard || range.size == Size::ZERO {
+            return;
+        }
+        let mut exposed = self.exposed_provenance.write();
+        if let AccessType::Empty(pos) = exposed.access_type(range) {
+            exposed.insert_at_pos(pos, range, alloc_info);
         }
     }
 
@@ -83,8 +72,8 @@ impl GlobalCtx {
     /// If `strict`, then exposed provenance will only be removed if is matches
     /// Otherwise, all exposed provenance values will be removed within the given
     /// range. Calls the provided closure while the lock is held, which is useful
-    /// for ensuring that certain events happen "atomically" along with clearing
-    /// exposed provenance from the given range.
+    /// for ensuring that initializing a new allocation that overlaps with an exposed
+    /// range happens atomically with clearing the that range.
     pub fn removing_exposed_provenance<T, F>(&self, range: AllocRange, strict: bool, f: F) -> T
     where
         F: Fn() -> T,
@@ -120,10 +109,6 @@ impl GlobalCtx {
         let res = f();
         drop(write);
         res
-    }
-
-    pub fn handle_error(&self, ub_info: UBInfo, pc: Span) {
-        Bridge::prepare_error(ub_info, pc);
     }
 
     pub fn take_snapshot(&self, alloc_id: AllocId, tree: TreeImpl) {
@@ -200,17 +185,6 @@ pub unsafe fn init_global_ctx(flags: NonNull<SharedSanitizerFlags>) {
     unsafe {
         (*GLOBAL_CTX.0.get()).write(GlobalCtx::new(flags.as_ref()));
     }
-}
-
-/// Deinitializes the global context object.
-/// # Safety
-/// This function must only be called once: when the program is terminating.
-/// It is marked as `unsafe`, since all other API functions except for `bsan_init` rely
-/// on the assumption that this function has not been called yet.
-#[inline]
-#[allow(unused)]
-pub unsafe fn deinit_global_ctx() {
-    unsafe { drop(ptr::replace(GLOBAL_CTX.0.get(), MaybeUninit::uninit()).assume_init()) };
 }
 
 /// # Safety

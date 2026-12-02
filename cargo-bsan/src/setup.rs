@@ -65,11 +65,7 @@ impl Dependencies {
         let ensure_library_var = |var: &str, sysroot: &Sysroot, libname: &str| {
             env::var_os(var).map(|o| o.into()).or_else(|| {
                 let plugin: PathBuf = (*sysroot).join("lib").join(libname).to_path_buf();
-                if plugin.exists() {
-                    Some(plugin)
-                } else {
-                    None
-                }
+                if plugin.exists() { Some(plugin) } else { None }
             })
         };
 
@@ -78,7 +74,7 @@ impl Dependencies {
         else {
             show_error!(
                 "failed to locate the BorrowSanitizer LLVM plugin (libbsan_plugin.so) within the host sysroot: {}",
-                    host_sysroot.display()
+                host_sysroot.display()
             );
         };
 
@@ -224,12 +220,10 @@ pub fn setup_sysroot(
         None =>
         // No-std heuristic taken from rust/src/bootstrap/config.rs
         // (https://github.com/rust-lang/rust/blob/25b5af1b3a0b9e2c0c57b223b2d0e3e203869b2c/src/bootstrap/config.rs#L549-L555).
-        {
             target.contains("-none")
                 || target.contains("nvptx")
                 || target.contains("switch")
-                || target.contains("-uefi")
-        }
+                || target.contains("-uefi"),
         Some(val) => val != "0",
     };
     let sysroot_config = if no_std {
@@ -318,14 +312,13 @@ pub fn setup_sysroot(
         .build_from_source(&rust_src);
 
     match status {
-        Ok(SysrootStatus::AlreadyCached) => {
+        Ok(SysrootStatus::AlreadyCached) =>
             if !env.quiet && show_setup {
                 eprintln!(
                     "A sysroot for BorrowSanitizer is already available in `{}`.",
                     sysroot_dir.display()
                 );
-            }
-        }
+            },
         Ok(SysrootStatus::SysrootBuilt) => {
             // Print what `notify` prepared.
             eprint!("{after_build_output}");

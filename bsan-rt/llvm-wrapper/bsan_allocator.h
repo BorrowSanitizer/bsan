@@ -58,7 +58,7 @@ void CommitBackRustCache(RustAllocatorCache *cache);
 void InitializeShadowedAllocator();
 void LockShadowedAllocator();
 void UnlockShadowedAllocator();
-ShadowedMetadata *GetAllocMetaData(const void *p);
+ShadowedMetadata *GetAllocInfoData(const void *p);
 
 void InitializeRustAllocator();
 void LockRustAllocator();

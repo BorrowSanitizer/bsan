@@ -19,7 +19,7 @@ use ui_test::{CommandBuilder, Config, Match};
 
 mod fix_utils;
 
-use fix_utils::{kill_descendants, FixEmitter, FixResult};
+use fix_utils::{FixEmitter, FixResult, kill_descendants};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -179,17 +179,19 @@ fn run_tests(
         let root_pid = unsafe { libc::getpid() };
         let finished_guard = Arc::clone(&finished);
         let last_progress_guard = Arc::clone(&last_progress);
-        std::thread::spawn(move || loop {
-            std::thread::sleep(TIMEOUT);
-            if finished_guard.load(Ordering::SeqCst) {
-                return;
-            }
-            let elapsed = start.elapsed().as_secs();
-            let last = last_progress_guard.load(Ordering::SeqCst);
-            if elapsed.saturating_sub(last) >= TIMEOUT.as_secs() {
-                abort_check.abort();
-                kill_descendants(root_pid);
-                return;
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(TIMEOUT);
+                if finished_guard.load(Ordering::SeqCst) {
+                    return;
+                }
+                let elapsed = start.elapsed().as_secs();
+                let last = last_progress_guard.load(Ordering::SeqCst);
+                if elapsed.saturating_sub(last) >= TIMEOUT.as_secs() {
+                    abort_check.abort();
+                    kill_descendants(root_pid);
+                    return;
+                }
             }
         });
 

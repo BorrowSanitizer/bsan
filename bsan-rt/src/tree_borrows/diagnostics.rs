@@ -606,20 +606,18 @@ impl DisplayFmt {
     /// Print extra text if the tag has a protector.
     fn print_protector(&self, protector: Option<&ProtectorKind>) -> &'static str {
         protector
-            .map(|p| match *p {
-                ProtectorKind::WeakProtector => " Weakly protected",
-                ProtectorKind::StrongProtector => " Strongly protected",
+            .map(|p| {
+                match *p {
+                    ProtectorKind::WeakProtector => " Weakly protected",
+                    ProtectorKind::StrongProtector => " Strongly protected",
+                }
             })
             .unwrap_or("")
     }
 
     /// Print extra text if the tag is exposed.
     fn print_exposed(&self, exposed: bool) -> S {
-        if exposed {
-            " (exposed)"
-        } else {
-            ""
-        }
+        if exposed { " (exposed)" } else { "" }
     }
 }
 
@@ -1005,24 +1003,21 @@ impl LazyTree {
     pub fn print_tree(&self, show_unnamed: bool) {
         match self {
             LazyTree::Init(tree) => tree.print_tree(show_unnamed),
-            LazyTree::Uninit { root_tag, size, span, .. } => {
-                EagerTree::new(*root_tag, *size, *span).print_tree(show_unnamed)
-            }
+            LazyTree::Uninit { root_tag, size, span, .. } =>
+                EagerTree::new(*root_tag, *size, *span).print_tree(show_unnamed),
         }
     }
 
     pub fn print_tree_diff(&self, old_tree: &LazyTree) {
         let self_tree = match self {
             LazyTree::Init(t) => t.clone(),
-            LazyTree::Uninit { root_tag, size, span, .. } => {
-                EagerTree::new(*root_tag, *size, *span)
-            }
+            LazyTree::Uninit { root_tag, size, span, .. } =>
+                EagerTree::new(*root_tag, *size, *span),
         };
         let old_tree = match old_tree {
             LazyTree::Init(t) => t.clone(),
-            LazyTree::Uninit { root_tag, size, span, .. } => {
-                EagerTree::new(*root_tag, *size, *span)
-            }
+            LazyTree::Uninit { root_tag, size, span, .. } =>
+                EagerTree::new(*root_tag, *size, *span),
         };
         self_tree.print_tree_diff(&old_tree);
     }

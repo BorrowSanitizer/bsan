@@ -540,9 +540,8 @@ pub mod diagnostics {
             match (self.from, self.to) {
                 (_, Unique) => "the first write to a 2-phase borrowed mutable reference",
                 (_, Frozen) => "a loss of write permissions",
-                (ReservedFrz { conflicted: false }, ReservedFrz { conflicted: true }) => {
-                    "a temporary loss of write permissions until function exit"
-                }
+                (ReservedFrz { conflicted: false }, ReservedFrz { conflicted: true }) =>
+                    "a temporary loss of write permissions until function exit",
                 (Frozen, Disabled) => "a loss of read permissions",
                 (_, Disabled) => "a loss of read and write permissions",
                 (old, new) => {
@@ -699,7 +698,7 @@ impl Permission {
 
 #[cfg(test)]
 mod propagation_optimization_checks {
-    use super::super::exhaustive::{precondition, Exhaustive};
+    use super::super::exhaustive::{Exhaustive, precondition};
     pub use super::*;
     use crate::helpers::FxHashSet;
 

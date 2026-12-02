@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use path_macro::path;
 use rustc_version::VersionMeta;
-use xshell::{cmd, Shell};
+use xshell::{Shell, cmd};
 
-use crate::env::BsanConfig;
-use crate::utils::{self, cmdq, prompt_user_unless, show_error, version_meta, PromptResult};
 use crate::TOOLCHAIN_NAME;
+use crate::env::BsanConfig;
+use crate::utils::{self, PromptResult, cmdq, prompt_user_unless, show_error, version_meta};
 
 static INSTALL_PROMPT: &str = "You need to configure a custom Rust toolchain (`bsan`) to build BorrowSanitizer from source. Continue?";
 

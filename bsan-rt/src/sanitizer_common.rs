@@ -7,7 +7,7 @@ use core::{fmt, ptr, slice};
 
 use crate::errors::{ErrorFormatContext, UBInfo};
 
-/// Thread-local slot for a boxed `(UBInfo, Span)` set by `handle_error` and
+/// Thread-local slot for a boxed `(UBInfo, Span)` set by `errors::Report::report` and
 /// consumed by `__bsan_format_pending_ub` once the C++ side has captured the
 /// stack and located the first user-code frame.
 #[thread_local]
@@ -66,13 +66,12 @@ pub enum Symbol {
 impl Symbol {
     pub fn line_length(&self) -> usize {
         match self {
-            Symbol::Resolved { file: _, line, col: _ } => {
+            Symbol::Resolved { file: _, line, col: _ } =>
                 if *line > 0 {
                     line.ilog10() as usize + 1
                 } else {
                     1
-                }
-            }
+                },
             _ => 0,
         }
     }

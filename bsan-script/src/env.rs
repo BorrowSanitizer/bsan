@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use path_macro::path;
 use serde::{Deserialize, Serialize};
-use xshell::{cmd, Cmd, Shell};
+use xshell::{Cmd, Shell, cmd};
 
 use crate::commands::Buildable;
 use crate::setup::ToolchainConfig;
 use crate::utils::{active_libdir, active_sysroot, cmdq, show_error};
-use crate::{setup, utils, TOOLCHAIN_NAME};
+use crate::{TOOLCHAIN_NAME, setup, utils};
 
 #[allow(dead_code)]
 pub struct BsanEnv {
@@ -46,11 +46,7 @@ pub enum Mode {
 
 impl Mode {
     pub fn release(release: bool) -> Self {
-        if release {
-            Mode::Release
-        } else {
-            Mode::Debug
-        }
+        if release { Mode::Release } else { Mode::Debug }
     }
 
     fn opt_level(&self) -> u32 {
@@ -261,11 +257,7 @@ impl BsanEnv {
 
     fn cargo_cmd_base(&self, cmd: &str) -> Cmd<'_> {
         let cmd = cmdq!(self.sh, "cargo +{TOOLCHAIN_NAME} {cmd}");
-        if self.quiet {
-            cmd.arg("--quiet")
-        } else {
-            cmd
-        }
+        if self.quiet { cmd.arg("--quiet") } else { cmd }
     }
 
     pub fn host_binary(&self, binary_name: &str) -> PathBuf {
