@@ -22,8 +22,8 @@ use smallvec::SmallVec;
 
 use super::data_structures::{DedupRangeMap, UniIndex, UniKeyMap, UniValMap};
 use super::diagnostics::{
-    no_valid_exposed_references_error, AccessCause, DiagnosticInfo, ErrorNode, NodeDebugInfo,
-    TbError, TransitionError,
+    AccessCause, DiagnosticInfo, ErrorNode, NodeDebugInfo, TbError, TransitionError,
+    no_valid_exposed_references_error,
 };
 use super::foreign_access_skipping::IdempotentForeignAccess;
 use super::perms::{AccessKind, PermTransition, Permission};
@@ -933,12 +933,14 @@ impl LocationTree {
 
         let visitor = TreeVisitor { nodes, data: self };
         let result = match visit_children {
-            ChildrenVisitMode::VisitChildrenOfAccessed => visitor
-                .traverse_this_parents_children_other(access_source, node_skipper, node_app)
-                .map_err(|e| e.into()),
-            ChildrenVisitMode::SkipChildrenOfAccessed => visitor
-                .traverse_nonchildren(access_source, node_skipper, node_app)
-                .map_err(|e| e.into()),
+            ChildrenVisitMode::VisitChildrenOfAccessed =>
+                visitor
+                    .traverse_this_parents_children_other(access_source, node_skipper, node_app)
+                    .map_err(|e| e.into()),
+            ChildrenVisitMode::SkipChildrenOfAccessed =>
+                visitor
+                    .traverse_nonchildren(access_source, node_skipper, node_app)
+                    .map_err(|e| e.into()),
         };
         *visits = visits.saturating_add(visit_count);
         result
@@ -1186,16 +1188,17 @@ impl Tree for LazyTree {
     ) -> UBResult<()> {
         match self {
             LazyTree::Uninit { .. } => Ok(()),
-            LazyTree::Init(tree) => tree.perform_access(
-                global_ctx,
-                tag,
-                access_range,
-                access_kind,
-                access_cause,
-                alloc_id,
-                span,
-                visits_since_gc,
-            ),
+            LazyTree::Init(tree) =>
+                tree.perform_access(
+                    global_ctx,
+                    tag,
+                    access_range,
+                    access_kind,
+                    access_cause,
+                    alloc_id,
+                    span,
+                    visits_since_gc,
+                ),
         }
     }
     fn dealloc(
@@ -1209,9 +1212,8 @@ impl Tree for LazyTree {
     ) -> UBResult<()> {
         match self {
             LazyTree::Uninit { .. } => Ok(()),
-            LazyTree::Init(tree) => {
-                tree.dealloc(global_ctx, tag, access_range, alloc_id, span, visits_since_gc)
-            }
+            LazyTree::Init(tree) =>
+                tree.dealloc(global_ctx, tag, access_range, alloc_id, span, visits_since_gc),
         }
     }
     fn perform_protector_end_access(
@@ -1225,9 +1227,8 @@ impl Tree for LazyTree {
     ) -> UBResult<()> {
         match self {
             LazyTree::Uninit { .. } => Ok(()),
-            LazyTree::Init(tree) => {
-                tree.perform_protector_end_access(global_ctx, tag, alloc_id, span, visits_since_gc)
-            }
+            LazyTree::Init(tree) =>
+                tree.perform_protector_end_access(global_ctx, tag, alloc_id, span, visits_since_gc),
         }
     }
     fn expose_tag(&mut self, tag: BorTag, protected: bool) {
@@ -1249,25 +1250,23 @@ impl Tree for LazyTree {
     }
     fn increment(&mut self, tag: BorTag) -> bool {
         match self {
-            LazyTree::Uninit { root_tag, refcount, .. } => {
+            LazyTree::Uninit { root_tag, refcount, .. } =>
                 if *root_tag == tag {
                     refcount.increment()
                 } else {
                     false
-                }
-            }
+                },
             LazyTree::Init(tree) => tree.increment(tag),
         }
     }
     fn decrement(&mut self, tag: BorTag) -> bool {
         match self {
-            LazyTree::Uninit { root_tag, refcount, .. } => {
+            LazyTree::Uninit { root_tag, refcount, .. } =>
                 if *root_tag == tag {
                     refcount.decrement()
                 } else {
                     false
-                }
-            }
+                },
             LazyTree::Init(tree) => tree.decrement(tag),
         }
     }

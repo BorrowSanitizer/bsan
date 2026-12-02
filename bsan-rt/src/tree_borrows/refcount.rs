@@ -1,4 +1,4 @@
-use core::sync::atomic::{fence, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicUsize, Ordering, fence};
 
 #[derive(Default, Debug, Clone, Copy, Eq, PartialEq)]
 pub struct RefCount(usize);
@@ -92,8 +92,8 @@ impl AtomicRefCount {
 #[cfg(test)]
 mod tests {
     use core::cell::UnsafeCell;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
 
     use super::*;

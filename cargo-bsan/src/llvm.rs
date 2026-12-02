@@ -8,7 +8,7 @@ use rustc_version::{LlvmVersion, VersionMeta};
 
 use crate::phases::{bsan_cflags, bsan_ldflags};
 use crate::setup::{Dependencies, EnvConfig};
-use crate::util::{assert_host_bin, expect_env_path, show_error, show_error_cmd, Sysroot, *};
+use crate::util::{Sysroot, assert_host_bin, expect_env_path, show_error, show_error_cmd, *};
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct LlvmTools {

@@ -1,13 +1,13 @@
 // Ported from Miri (commit:072a9fa)
 use core::fmt::Debug;
 
+use super::EagerTree;
 use super::data_structures::{UniIndex, UniValMap};
 use super::perms::AccessKind;
 use super::tree::{AccessRelatedness, Node};
-use super::EagerTree;
+use crate::BorTag;
 #[cfg(feature = "expensive-consistency-checks")]
 use crate::alloc_guard::GlobalState;
-use crate::BorTag;
 
 /// Represents the maximum access level that is possible.
 ///

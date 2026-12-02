@@ -96,11 +96,13 @@ pub fn phase_cargo_bsan(mut args: impl Iterator<Item = String>) {
 
     let subcommand = match &*subcommand {
         "setup" => BsanCommand::Setup,
-        "build" | "test" | "t" | "run" | "r" | "nextest" | "rustc" => BsanCommand::Forward(subcommand),
+        "build" | "test" | "t" | "run" | "r" | "nextest" | "rustc" =>
+            BsanCommand::Forward(subcommand),
         "clean" => BsanCommand::Clean,
-        _ => show_error!(
-            "`cargo bsan` supports the following subcommands: `run`, `build`, `test`, `nextest`, `clean`, and `setup`."
-        ),
+        _ =>
+            show_error!(
+                "`cargo bsan` supports the following subcommands: `run`, `build`, `test`, `nextest`, `clean`, and `setup`."
+            ),
     };
 
     let env = EnvConfig::from_args();

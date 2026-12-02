@@ -2,10 +2,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cmp::max;
 
+use crate::AllocId;
 use crate::helpers::{FxHashMap, Size};
 use crate::sanitizer_common::{Bridge, Span, Symbol};
 use crate::tree_borrows::diagnostics::TreeBorrowsUb;
-use crate::AllocId;
 
 pub enum UBInfo {
     AccessOutOfBounds { alloc_id: AllocId, access_size: Size, offset: Size, alloc_size: Size },
@@ -46,12 +46,12 @@ impl ErrorFormatContext {
     pub fn display_ub(&mut self, info: UBInfo, symbol: Symbol, origin: Option<Symbol>) -> String {
         let mut result = String::from("Undefined Behavior: ");
         let message = match info {
-            UBInfo::UseAfterFree => {
-                "trying to access an allocation that has been freed.\n".to_string()
-            }
-            UBInfo::AccessOutOfBounds { alloc_id, access_size, alloc_size, offset } => format!(
-                "an access of size {access_size:x}b at offset 0x{offset:x} is out of bounds for {alloc_id:?} of size {alloc_size:x}b.\n"
-            ),
+            UBInfo::UseAfterFree =>
+                "trying to access an allocation that has been freed.\n".to_string(),
+            UBInfo::AccessOutOfBounds { alloc_id, access_size, alloc_size, offset } =>
+                format!(
+                    "an access of size {access_size:x}b at offset 0x{offset:x} is out of bounds for {alloc_id:?} of size {alloc_size:x}b.\n"
+                ),
             UBInfo::AliasingViolation(error) => {
                 result.push_str(&self.display_tree_error(error, symbol, origin));
                 return result;

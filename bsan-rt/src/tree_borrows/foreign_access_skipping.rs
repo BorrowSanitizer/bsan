@@ -1,6 +1,6 @@
 // Ported from Miri (commit:072a9fa)
-use super::tree::AccessRelatedness;
 use super::AccessKind;
+use super::tree::AccessRelatedness;
 
 /// To speed up tree traversals, we want to skip traversing subtrees when we know the traversal will have no effect.
 /// This is often the case for foreign accesses, since usually foreign accesses happen several times in a row, but also
@@ -79,11 +79,7 @@ impl IdempotentForeignAccess {
     /// This methods converts these into the corresponding `IdempotentForeignAccess`, to be used
     /// to e.g. invoke `can_skip_foreign_access`.
     pub fn from_acc_and_rel(acc: AccessKind, rel: AccessRelatedness) -> IdempotentForeignAccess {
-        if rel.is_foreign() {
-            Self::from_foreign(acc)
-        } else {
-            Self::None
-        }
+        if rel.is_foreign() { Self::from_foreign(acc) } else { Self::None }
     }
 
     /// During retags, the SIFA needs to be weakened to account for children with weaker SIFAs being inserted.

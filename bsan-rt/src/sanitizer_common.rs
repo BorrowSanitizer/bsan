@@ -66,13 +66,12 @@ pub enum Symbol {
 impl Symbol {
     pub fn line_length(&self) -> usize {
         match self {
-            Symbol::Resolved { file: _, line, col: _ } => {
+            Symbol::Resolved { file: _, line, col: _ } =>
                 if *line > 0 {
                     line.ilog10() as usize + 1
                 } else {
                     1
-                }
-            }
+                },
             _ => 0,
         }
     }

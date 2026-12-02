@@ -654,7 +654,7 @@ void __bsan_rc_inc(BorTag tag, Block *info, void *dest_shadow) {
   }
   bool is_heap = IsHeapAddr(dest);
   if (is_heap) {
-    if (ShadowedMetadata *meta = GetAllocMetaData((void *)dest))
+    if (ShadowedMetadata *meta = GetAllocInfoData((void *)dest))
       meta->setContainsProvenance(true);
   }
   if (LIKELY(__bsan_rc_inc_impl)) {

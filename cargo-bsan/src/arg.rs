@@ -80,9 +80,11 @@ impl<'a, I: Iterator<Item = String> + 'a> ArgSplitFlagValue<'a, I> {
         args: I,
         name: &'a str,
     ) -> impl Iterator<Item = Result<String, String>> + 'a {
-        ArgSplitFlagValue::new(args.map(Cow::Owned), name).map(|x| match x {
-            Ok(s) => Ok(s.into_owned()),
-            Err(s) => Err(s.into_owned()),
+        ArgSplitFlagValue::new(args.map(Cow::Owned), name).map(|x| {
+            match x {
+                Ok(s) => Ok(s.into_owned()),
+                Err(s) => Err(s.into_owned()),
+            }
         })
     }
 }
@@ -92,10 +94,12 @@ impl<'x: 'a, 'a, I: Iterator<Item = &'x str> + 'a> ArgSplitFlagValue<'a, I> {
         args: I,
         name: &'a str,
     ) -> impl Iterator<Item = Result<&'x str, &'x str>> + 'a {
-        ArgSplitFlagValue::new(args.map(Cow::Borrowed), name).map(|x| match x {
-            Ok(Cow::Borrowed(s)) => Ok(s),
-            Err(Cow::Borrowed(s)) => Err(s),
-            _ => panic!("iterator converted borrowed to owned"),
+        ArgSplitFlagValue::new(args.map(Cow::Borrowed), name).map(|x| {
+            match x {
+                Ok(Cow::Borrowed(s)) => Ok(s),
+                Err(Cow::Borrowed(s)) => Err(s),
+                _ => panic!("iterator converted borrowed to owned"),
+            }
         })
     }
 }

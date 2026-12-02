@@ -7,6 +7,17 @@ struct DebugSummary {
     info: AllocInfoSummary,
 }
 
+/// A shallow version of [`AllocInfo`], for use in debug logging.
+#[cfg(feature = "debug")]
+#[derive(Debug)]
+pub(crate) enum AllocInfoSummary {
+    Omnivalid,
+    Wildcard,
+    Null,
+    Deallocated,
+    Valid { alloc_id: AllocId, base_addr: Size, size: Size },
+}
+
 #[cfg(feature = "debug")]
 impl fmt::Display for DebugSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -23,11 +34,12 @@ impl fmt::Display for DebugSummary {
             AllocInfoSummary::Deallocated => {
                 write!(f, "[{}] 0x{:x} @{:?} -> (deallocated)", self.op, self.ptr, self.bor_tag)
             }
-            AllocInfoSummary::Valid { alloc_id, base_addr, size } => write!(
-                f,
-                "[{}] 0x{:x} @{:?} -> ({:?}, {:?}, {:?})",
-                self.op, self.ptr, self.bor_tag, alloc_id, base_addr, size
-            ),
+            AllocInfoSummary::Valid { alloc_id, base_addr, size } =>
+                write!(
+                    f,
+                    "[{}] 0x{:x} @{:?} -> ({:?}, {:?}, {:?})",
+                    self.op, self.ptr, self.bor_tag, alloc_id, base_addr, size
+                ),
         }
     }
 }

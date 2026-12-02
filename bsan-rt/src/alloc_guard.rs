@@ -15,21 +15,10 @@ use crate::{
     AllocId, AllocInfo, BorTag, GlobalCtx, Provenance, PruneResult, RetagFlags, RetagInfo,
 };
 
-#[derive(Debug, Copy, Clone)]
-pub struct Place {
-    prov: Provenance,
-    range: AllocRange,
-}
-
 impl Provenance {
-    /// # Safety
-    /// This provenance value must have a concrete borrow tag.
-    unsafe fn alloc_info_unchecked(self) -> AllocInfoPtr {
-        debug_assert!(self.bor_tag.is_concrete());
-        debug_assert!(!self.alloc_info.is_null());
-        unsafe { NonNull::new_unchecked(self.alloc_info) }.into()
-    }
-
+    /// Returns a validated pointer to the allocation metadata object for
+    /// this provenance value, if it has a concrete tag. This returns `None`
+    /// for all other provenance values.
     fn alloc_info(self) -> Option<AllocInfoPtr> {
         debug_assert!(!self.alloc_info.is_null());
         self.bor_tag
@@ -37,76 +26,105 @@ impl Provenance {
             .then_some(unsafe { NonNull::new_unchecked(self.alloc_info) }.into())
     }
 
-    /// Increments the reference count, returning `true` if the count went from
-    /// zero to one.
+    /// # Safety
+    /// This provenance value must have a concrete borrow tag.
+    unsafe fn alloc_info_unchecked(self) -> AllocInfoPtr {
+        debug_assert!(self.bor_tag.is_concrete());
+        unsafe { self.alloc_info().unwrap_unchecked() }
+    }
+
+    /// Increments the reference count, returning `true` if the count
+    /// went from zero to one.
     pub fn increment(self) -> bool {
         self.alloc_info().is_some_and(|info| info.state().increment(self.bor_tag))
     }
 
-    /// Decrements the reference count, returning `true` if the count reached
-    /// zero.
+    /// Decrements the reference count, returning `true` if the count
+    /// reached zero.
     pub fn decrement(self) -> bool {
         self.alloc_info().is_some_and(|info| info.state().decrement(self.bor_tag))
     }
 
+    /// Returns a [`Place`] covering the given range.
     pub fn range(self, range: AllocRange) -> Place {
         Place { prov: self, range }
     }
 
+    /// Deallocates the heap object with this provenance.
     pub fn dealloc_heap(self, ctx: &GlobalCtx, base_addr: Size, span: Span) -> UBResult<()> {
-        match AccessGuard::for_dealloc(ctx, self, base_addr)? {
+        match AccessGuard::for_dealloc(ctx, self, base_addr.into())? {
             Some(guard) => guard.dealloc(span),
             None => Ok(()),
         }
     }
 
+    /// Deallocates the stack object with this provenance.
+    /// This does not require a base address, because it is
+    /// used to model the effects of LLVM's `lifetime.end` and
+    /// popping a stack frame.  
     pub fn dealloc_stack(self, ctx: &GlobalCtx, span: Span) {
-        if let Some(guard) = LiveGuard::for_alloc(ctx, self) {
+        if let Some(guard) = AllocGuard::for_alloc(ctx, self) {
             let _ = guard.dealloc(span);
         }
     }
 
+    /// Globally marks this provenance as having been exposed
+    /// to pointer-to-integer conversion.
     pub fn expose(self, ctx: &GlobalCtx) {
         if !ctx.flags.wildcard {
             return;
         }
-        if let Some(guard) = LiveGuard::for_alloc(ctx, self) {
+        if let Some(guard) = AllocGuard::for_alloc(ctx, self) {
             guard.expose_tag();
         }
     }
 
+    /// Removes protection from this provenance value.
     pub fn protector_end(self, ctx: &GlobalCtx, span: Span) {
-        if let Some(guard) = LiveGuard::for_alloc(ctx, self) {
+        if let Some(guard) = AllocGuard::for_alloc(ctx, self) {
             let _ = guard.protector_end(span);
         }
     }
 
+    /// Takes a "snapshot" of the entire tree for this allocation, for use in debugging.
     pub fn debug_take_snapshot(self, ctx: &GlobalCtx) {
-        if let Some(guard) = LiveGuard::for_alloc(ctx, self) {
-            ctx.take_snapshot(guard.live().alloc_id, guard.tree().clone());
+        if let Some(guard) = AllocGuard::for_alloc(ctx, self) {
+            ctx.take_snapshot(guard.state().alloc_id, guard.tree().clone());
         }
     }
 
+    /// Prints the difference between the current state of the tree for this allocation
+    /// and the previous snapshot, if one exists.
     pub fn debug_print_diff(self, ctx: &GlobalCtx) {
-        if let Some(guard) = LiveGuard::for_alloc(ctx, self) {
-            ctx.with_snapshot(guard.live().alloc_id, |old_tree: &TreeImpl| {
+        if let Some(guard) = AllocGuard::for_alloc(ctx, self) {
+            ctx.with_snapshot(guard.state().alloc_id, |old_tree: &TreeImpl| {
                 guard.tree().print_tree_diff(old_tree);
             });
         }
     }
 
+    /// Prints the current state of the tree for this allocation.
     pub fn debug_print_tree(self, ctx: &GlobalCtx, show_unnamed: bool) {
-        if let Some(guard) = LiveGuard::for_alloc(ctx, self) {
+        if let Some(guard) = AllocGuard::for_alloc(ctx, self) {
             guard.tree().print_tree(show_unnamed);
         }
     }
 
+    /// Returns the number of nodes within the tree for this allocation.
     pub fn debug_tree_size(self, ctx: &GlobalCtx) -> Option<usize> {
-        LiveGuard::for_alloc(ctx, self).map(|guard| guard.tree().node_count())
+        AllocGuard::for_alloc(ctx, self).map(|guard| guard.tree().node_count())
     }
 }
 
+/// A range of bytes within a given allocation.
+#[derive(Debug, Copy, Clone)]
+pub struct Place {
+    prov: Provenance,
+    range: AllocRange,
+}
+
 impl Place {
+    /// Performs the effects of a memory access for the given range.
     pub fn access(self, ctx: &GlobalCtx, kind: AccessKind, span: Span) -> UBResult<()> {
         match AccessGuard::for_access(ctx, self)? {
             Some(guard) => guard.access(kind, span),
@@ -114,6 +132,8 @@ impl Place {
         }
     }
 
+    /// Performs the effects of a retag, returning a new provenance value that
+    /// provides a permission to access the given range.
     pub fn retag(self, ctx: &GlobalCtx, info: RetagInfo<'_>, span: Span) -> UBResult<Provenance> {
         match AccessGuard::for_access(ctx, self)? {
             Some(guard) => guard.retag(info, span),
@@ -122,7 +142,7 @@ impl Place {
     }
 }
 
-// A dereferenceable pointer to an instance of `AllocInfo`.
+/// A pointer to a non-null instance of [`AllocInfo`].
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 #[repr(transparent)]
 pub struct AllocInfoPtr(NonNull<AllocInfo>);
@@ -132,18 +152,19 @@ impl AllocInfoPtr {
         self.0.as_ptr()
     }
 
-    // Metadata blocks live in a mapping that is never unmapped; ejecting
-    // a block resets it in place. A reference to one is therefore valid
-    // for any lifetime, which lets a guard outlive this pointer.
     fn info<'b>(self) -> &'b AllocInfo {
+        // Safety:
+        // The contents of `AllocInfo` are interior mutable,
+        // and the region containing the allocation for this
+        // object is never unmapped.
         unsafe { self.0.as_ref() }
     }
 
-    pub fn state<'b>(self) -> MutexGuard<'b, AllocState> {
+    pub fn state<'b>(self) -> MutexGuard<'b, AllocInfoInner> {
         self.info().0.lock()
     }
 
-    pub fn try_state<'b>(self) -> Option<MutexGuard<'b, AllocState>> {
+    pub fn try_state<'b>(self) -> Option<MutexGuard<'b, AllocInfoInner>> {
         self.info().0.try_lock()
     }
 }
@@ -156,17 +177,18 @@ impl From<NonNull<AllocInfo>> for AllocInfoPtr {
 
 /// The state associated with an allocation.
 #[derive(Debug, Default)]
-pub struct AllocState {
+pub struct AllocInfoInner {
     /// The number of provenance values in shadow
     /// memory that have a reference to this allocation.
     rc: RefCount,
     /// The state specific to the current lifetime of this
     /// allocation, or `None` if it has been deallocated.
-    live: Option<LiveAlloc>,
+    live: Option<AllocState>,
 }
 
+/// An allocation that has been validated as live.
 #[derive(Debug)]
-pub struct LiveAlloc {
+pub struct AllocState {
     /// A unique identifier for this lifetime of the allocation.
     alloc_id: AllocId,
     /// The base address of this allocation.
@@ -175,54 +197,58 @@ pub struct LiveAlloc {
     tree: TreeImpl,
 }
 
-impl LiveAlloc {
-    fn new(root_tag: BorTag, base_addr: Size, size: Size, span: Span) -> Self {
-        Self { alloc_id: AllocId::default(), base_addr, tree: TreeImpl::new(root_tag, size, span) }
+impl AllocState {
+    fn new(root_tag: BorTag, range: AllocRange, span: Span) -> Self {
+        Self {
+            alloc_id: AllocId::default(),
+            base_addr: range.start,
+            tree: TreeImpl::new(root_tag, range.size, span),
+        }
     }
 }
 
-impl AllocState {
-    pub fn new(root_tag: BorTag, base_addr: Size, size: Size, span: Span) -> Self {
-        Self {
-            rc: RefCount::default(),
-            live: Some(LiveAlloc::new(root_tag, base_addr, size, span)),
-        }
+impl AllocInfoInner {
+    /// Creates a new instance.
+    pub fn new(root_tag: BorTag, range: AllocRange, span: Span) -> Self {
+        Self { rc: RefCount::default(), live: Some(AllocState::new(root_tag, range, span)) }
     }
 
-    // Reinitializes the allocation state, preserving
-    // its existing reference count.
+    /// Reinitializes the allocation state, preserving its existing reference count.
+    /// Keeping the existing reference count is necessary for soundness, because a
+    /// dangling pointer with provenance for this allocation from a previous lifetime
+    /// could still be reachable from the heap.
     pub fn reinit(
         &mut self,
         root_tag: BorTag,
-        base_addr: Size,
-        size: Size,
+        range: AllocRange,
         span: Span,
-    ) -> Option<LiveAlloc> {
-        self.live.replace(LiveAlloc::new(root_tag, base_addr, size, span))
+    ) -> Option<AllocState> {
+        self.live.replace(AllocState::new(root_tag, range, span))
     }
 
+    /// Increments the reference count for the given borrow tag.
+    /// This also adjusts the allocation-level reference count.
     pub fn increment(&mut self, tag: BorTag) -> bool {
         let was_zero = self.rc.increment();
         self.live.as_mut().map_or(was_zero, |live| live.tree.increment(tag))
     }
 
+    /// Decrements the reference count for the given borrow tag.
+    /// This also adjusts the allocation-level reference count.
     pub fn decrement(&mut self, tag: BorTag) -> bool {
         let is_zero = self.rc.decrement();
         self.live.as_mut().map_or(is_zero, |live| live.tree.decrement(tag))
     }
 
+    /// Attempts to prune the nodes from the tree that are identified by the
+    /// list of "dead" borrow tags. These tags must be unreachable in memory.
     pub fn prune(&mut self, ctx: &GlobalCtx, dead_tags: &[BorTag]) -> PruneResult {
         let absent_from_heap = self.rc.get() == 0;
         let tree_is_empty =
             self.live.as_mut().is_none_or(|live| live.tree.remove_dead_tags(ctx, dead_tags));
-        // We can only eject metadata with
-        // a zero reference count.
+        // We can only eject metadata with a zero reference count.
         if absent_from_heap {
-            if tree_is_empty {
-                PruneResult::Eject
-            } else {
-                PruneResult::Retain
-            }
+            if tree_is_empty { PruneResult::Eject } else { PruneResult::Retain }
         } else {
             // The tree has a node left on the heap
             // somewhere, so we can remove it from the
@@ -234,11 +260,12 @@ impl AllocState {
     #[cfg(feature = "debug")]
     pub(crate) fn summarize(&self) -> crate::AllocInfoSummary {
         match &self.live {
-            Some(live) => crate::AllocInfoSummary::Valid {
-                alloc_id: live.alloc_id,
-                base_addr: live.base_addr,
-                size: live.tree.size(),
-            },
+            Some(live) =>
+                crate::AllocInfoSummary::Valid {
+                    alloc_id: live.alloc_id,
+                    base_addr: live.base_addr,
+                    size: live.tree.size(),
+                },
             None => crate::AllocInfoSummary::Deallocated,
         }
     }
@@ -256,15 +283,15 @@ pub struct AllocGuard<'a, R = ()> {
     alloc_info: AllocInfoPtr,
     /// The state of the allocation, which must remain locked for the
     /// duration of the access.
-    state: MutexGuard<'a, AllocState>,
+    state: MutexGuard<'a, AllocInfoInner>,
     /// The range of the access relative to the base of the allocation.
     range: R,
 }
 
-type LiveGuard<'a> = AllocGuard<'a>;
+/// A handle to a valid allocation, for an access within a valid range.
 type AccessGuard<'a> = AllocGuard<'a, AllocRange>;
 
-impl<'a> LiveGuard<'a> {
+impl<'a> AllocGuard<'a> {
     fn lock(ctx: &'a GlobalCtx, bor_tag: BorTag, alloc_info: AllocInfoPtr) -> Option<Self> {
         let state = alloc_info.state();
         state.live.as_ref()?;
@@ -281,15 +308,16 @@ impl<'a> LiveGuard<'a> {
         let alloc_info = match prov.bor_tag {
             BorTag::OMNIVALID => return Ok(None),
             BorTag::INVALID => return Err(UBInfo::UseAfterFree),
-            BorTag::WILDCARD => match ctx.get_exposed_provenance(range) {
-                Some(exposed) => exposed,
-                // We cannot resolve this wildcard access to an exposed
-                // allocation. The access may target an allocation that we
-                // do not track at all (e.g. a global, which has omnivalid
-                // provenance and so is never registered as exposed), so we
-                // permit it to avoid false positives.
-                None => return Ok(None),
-            },
+            BorTag::WILDCARD =>
+                match ctx.get_exposed_provenance(range) {
+                    Some(exposed) => exposed,
+                    // We cannot resolve this wildcard access to an exposed
+                    // allocation. The access may target an allocation that we
+                    // do not track at all (e.g. a global, which has omnivalid
+                    // provenance and so is never registered as exposed), so we
+                    // permit it to avoid false positives.
+                    None => return Ok(None),
+                },
             // We have a concrete borrow tag, which guarantees
             // a valid allocation metadata object.
             _ => unsafe { prov.alloc_info_unchecked() },
@@ -302,7 +330,7 @@ impl<'a> LiveGuard<'a> {
     }
 
     fn within(self, range: AllocRange) -> UBResult<AccessGuard<'a>> {
-        let LiveAlloc { alloc_id, base_addr, ref tree } = *self.live();
+        let AllocState { alloc_id, base_addr, ref tree } = *self.state();
         let alloc_size = tree.size();
 
         // At this point, we know that we are accessing a valid allocation, but we cannot
@@ -335,7 +363,7 @@ fn unless_zero_sized<T>(size: Size, res: UBResult<Option<T>>) -> UBResult<Option
 impl<'a> AccessGuard<'a> {
     fn for_access(ctx: &'a GlobalCtx, place: Place) -> UBResult<Option<Self>> {
         let Place { prov, range } = place;
-        let res = LiveGuard::for_tag(ctx, prov, range)
+        let res = AllocGuard::for_tag(ctx, prov, range)
             .and_then(|guard| guard.map(|guard| guard.within(range)).transpose());
         unless_zero_sized(range.size, res)
     }
@@ -346,7 +374,7 @@ impl<'a> AccessGuard<'a> {
         base_addr: Size,
     ) -> UBResult<Option<Self>> {
         let start = AllocRange { start: base_addr, size: Size::ZERO };
-        let Some(guard) = LiveGuard::for_tag(ctx, prov, start)? else { return Ok(None) };
+        let Some(guard) = AllocGuard::for_tag(ctx, prov, start)? else { return Ok(None) };
         let range = AllocRange { start: base_addr, size: guard.tree().size() };
         unless_zero_sized(range.size, guard.within(range).map(Some))
     }
@@ -354,32 +382,32 @@ impl<'a> AccessGuard<'a> {
 
 impl<R> AllocGuard<'_, R> {
     /// Returns the state of the allocation's current lifetime.
-    fn live(&self) -> &LiveAlloc {
+    fn state(&self) -> &AllocState {
         // Creating an `AllocGuard` requires validating that the allocation is
         // live. This allows us to skip checking for `None` on subsequent accesses.
         unsafe { self.state.live.as_ref().unwrap_unchecked() }
     }
 
-    fn live_mut(&mut self) -> &mut LiveAlloc {
+    fn state_mut(&mut self) -> &mut AllocState {
         unsafe { self.state.live.as_mut().unwrap_unchecked() }
     }
 
     fn tree(&self) -> &TreeImpl {
-        &self.live().tree
+        &self.state().tree
     }
 
     fn tree_mut(&mut self) -> &mut TreeImpl {
-        &mut self.live_mut().tree
+        &mut self.state_mut().tree
     }
 
     fn protector_end(mut self, span: Span) -> UBResult<()> {
         let visits = VisitCounter::new();
-        let (ctx, tag, alloc_id) = (self.ctx, self.bor_tag, self.live().alloc_id);
+        let (ctx, tag, alloc_id) = (self.ctx, self.bor_tag, self.state().alloc_id);
         self.tree_mut().perform_protector_end_access(ctx, tag, alloc_id, span, visits.cell())
     }
 
     fn expose_tag(mut self) {
-        let range = AllocRange { start: self.live().base_addr, size: self.tree().size() };
+        let range = AllocRange { start: self.state().base_addr, size: self.tree().size() };
         self.ctx.insert_exposed_provenance(range, self.alloc_info);
 
         let tag = self.bor_tag;
@@ -393,7 +421,7 @@ impl<R> AllocGuard<'_, R> {
     fn dealloc(mut self, span: Span) -> UBResult<()> {
         let visits = VisitCounter::new();
         let (ctx, tag) = (self.ctx, self.bor_tag);
-        let LiveAlloc { alloc_id, base_addr, mut tree } =
+        let AllocState { alloc_id, base_addr, mut tree } =
             unsafe { self.state.live.take().unwrap_unchecked() };
         let size = tree.size();
         let range = AllocRange { start: Size::ZERO, size };
@@ -407,7 +435,7 @@ impl AccessGuard<'_> {
     fn access(mut self, access_kind: AccessKind, span: Span) -> UBResult<()> {
         let visits = VisitCounter::new();
         let (ctx, tag, range, alloc_id) =
-            (self.ctx, self.bor_tag, self.range, self.live().alloc_id);
+            (self.ctx, self.bor_tag, self.range, self.state().alloc_id);
         self.tree_mut().perform_access(
             ctx,
             tag,
@@ -422,7 +450,7 @@ impl AccessGuard<'_> {
 
     fn retag(mut self, retag_info: RetagInfo<'_>, span: Span) -> UBResult<Provenance> {
         let ctx = self.ctx;
-        let alloc_id = self.live().alloc_id;
+        let alloc_id = self.state().alloc_id;
         let parent_tag = self.bor_tag;
         let new_tag = BorTag::default();
         let new_perm: NewPermission = NewPermission::new(retag_info);

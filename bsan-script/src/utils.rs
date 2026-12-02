@@ -1,14 +1,14 @@
-use std::fs::{self, canonicalize, File};
+use std::fs::{self, File, canonicalize};
 use std::io;
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use path_macro::path;
 use rustc_version::VersionMeta;
 use strum::IntoEnumIterator;
 use strum_macros::EnumIter;
-use xshell::{cmd, Cmd, Shell};
+use xshell::{Cmd, Shell, cmd};
 use xz2::bufread::XzDecoder;
 
 pub fn show_error_(msg: &impl std::fmt::Display) -> ! {
@@ -38,11 +38,7 @@ pub enum PromptResult {
 }
 
 pub fn prompt_user_unless(skip: bool, prompt: &str) -> Result<Option<PromptResult>> {
-    if skip {
-        Ok(Some(PromptResult::Yes))
-    } else {
-        prompt_user(prompt)
-    }
+    if skip { Ok(Some(PromptResult::Yes)) } else { prompt_user(prompt) }
 }
 
 /// Prompt a user for a answer, looping until they enter an accepted input or nothing

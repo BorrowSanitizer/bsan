@@ -17,7 +17,8 @@ pub struct Size(u64);
 impl Size {
     pub const ZERO: Size = Size(0);
     pub const MAX: Size = Size(u64::MAX);
-    /// Get a Size defined by a number of bits
+
+    /// Get a [`Size`] defined by a number of bits
     /// Rounds `bits` up to the next-higher byte boundary, if `bits` is
     /// not a multiple of 8.
     #[cfg(test)]
@@ -27,14 +28,9 @@ impl Size {
         // Avoid potential overflow from `bits + 7`.
         Size(bits / 8 + (bits % 8).div_ceil(8))
     }
-    /// Get a Size defined by a number of bytes
+    /// Get a [`Size`] defined by a number of bytes
     pub fn from_bytes(bytes: impl TryInto<u64>) -> Size {
         Size(bytes.try_into().ok().unwrap())
-    }
-
-    /// Get a Size defined by a number of bytes
-    pub fn from_addr<T>(ptr: impl TryInto<*mut T>) -> Size {
-        Self::from_bytes(ptr.try_into().ok().unwrap().addr())
     }
 
     /// Get the number of bytes in a size
@@ -45,11 +41,7 @@ impl Size {
 
 impl fmt::Debug for Size {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if f.alternate() {
-            write!(f, "s{}", self.0)
-        } else {
-            write!(f, "size{}", self.0)
-        }
+        if f.alternate() { write!(f, "s{}", self.0) } else { write!(f, "size{}", self.0) }
     }
 }
 
@@ -85,7 +77,7 @@ pub struct AllocRange {
 
 impl AllocRange {
     pub fn for_access<T>(ptr: *mut T, size: Size) -> Self {
-        Self { start: Size::from_addr(ptr), size }
+        Self { start: Size::from_bytes(ptr.addr()), size }
     }
 
     #[inline]

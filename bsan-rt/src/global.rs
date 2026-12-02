@@ -6,8 +6,8 @@ use spin::RwLock;
 
 use crate::helpers::FxHashMap;
 use crate::sanitizer_common::SharedSanitizerFlags;
-use crate::tree_borrows::data_structures::{AccessType, RangeObjectMap};
 use crate::tree_borrows::TreeImpl;
+use crate::tree_borrows::data_structures::{AccessType, RangeObjectMap};
 use crate::*;
 
 /// Every action that requires a heap allocation must be performed through a
@@ -48,9 +48,8 @@ impl GlobalCtx {
         match exposed.access_type(range) {
             AccessType::PerfectlyOverlapping(ix) => Some(exposed[ix]),
             AccessType::Empty(_) => None,
-            AccessType::ImperfectlyOverlapping(range) => {
-                (range.len() == 1).then(|| exposed[range.start])
-            }
+            AccessType::ImperfectlyOverlapping(range) =>
+                (range.len() == 1).then(|| exposed[range.start]),
         }
     }
 
@@ -73,8 +72,8 @@ impl GlobalCtx {
     /// If `strict`, then exposed provenance will only be removed if is matches
     /// Otherwise, all exposed provenance values will be removed within the given
     /// range. Calls the provided closure while the lock is held, which is useful
-    /// for ensuring that certain events happen "atomically" along with clearing
-    /// exposed provenance from the given range.
+    /// for ensuring that initializing a new allocation that overlaps with an exposed
+    /// range happens atomically with clearing the that range.
     pub fn removing_exposed_provenance<T, F>(&self, range: AllocRange, strict: bool, f: F) -> T
     where
         F: Fn() -> T,

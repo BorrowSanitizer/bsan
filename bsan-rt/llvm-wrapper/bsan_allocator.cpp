@@ -196,14 +196,14 @@ void __bsan::RustDealloc(void *p) {
 uptr __bsan::bsan_mz_size(const void *p) {
   if (!p)
     return 0;
-  if (ShadowedMetadata *meta = GetAllocMetaData(p)) {
+  if (ShadowedMetadata *meta = GetAllocInfoData(p)) {
     return meta->requested_size;
   } else {
     return 0;
   }
 }
 
-ShadowedMetadata *__bsan::GetAllocMetaData(const void *p) {
+ShadowedMetadata *__bsan::GetAllocInfoData(const void *p) {
   if (!p)
     return nullptr;
   void *beg = allocator.GetBlockBegin(p);
