@@ -20,7 +20,7 @@ env:
 jobs:
   build:
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         config:
           - target: aarch64-unknown-linux-gnu
