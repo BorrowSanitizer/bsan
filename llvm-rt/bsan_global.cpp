@@ -1,3 +1,11 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
 #include "bsan_global.h"
 #include "bsan.h"
 #include "bsan_flags.h"
@@ -88,10 +96,10 @@ void GlobalContext::acquireProvenance(ProvenanceSet &source) {
   global_zct_.takeFrom(source);
 }
 
-void GlobalContext::MergeZeroCounts(ProvenanceSet *snap, ProvenanceSet &zct) {
+void GlobalContext::MergeZeroCounts(Snapshot *snap, ProvenanceSet &zct) {
   zct.retainIf([&](BlockIndex idx, BorTag tag) -> bool {
     Provenance prov = {tag, BLOCK_PTR(idx)};
-    if (snap->contains(prov)) {
+    if (snap->live.contains(prov)) {
       return true;
     }
     global_ctx()->pending_.insert(prov);
@@ -99,18 +107,18 @@ void GlobalContext::MergeZeroCounts(ProvenanceSet *snap, ProvenanceSet &zct) {
   });
 }
 
-void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
+void GlobalContext::RunGarbageCollector(Snapshot &snap,
                                         ScopedThreadLock &threads) {
   ForEachThread(
       threads,
-      [](BsanThread *thread, ProvenanceSet *snap) {
+      [](BsanThread *thread, Snapshot *snap) {
         // Each thread has three different areas that
         // we need to scan to identify provenance values in
         // shadow memory. First, we look at the "shadow roots",
         // which store the provenance of values that may have been
         // loaded into registers at the time the world is stopped.
         for (auto prov : thread->shadowRoots()) {
-          snap->insert(prov);
+          snap->live.insert(prov);
         }
 
         // Next, we scan the shadow of the thread's stack. There are
@@ -122,7 +130,7 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
         for (uptr i = 0; i < live.size; i++) {
           // Tags in shadow memory may carry a slot offset.
           if (live.blocks[i])
-            snap->insert({STRIP_TAG_OFFSET(live.tags[i]), live.blocks[i]});
+            snap->live.insert({STRIP_TAG_OFFSET(live.tags[i]), live.blocks[i]});
         }
 
         // The next range is [bottom, sp). These values are below the
@@ -140,7 +148,7 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
 
   ForEachThread(
       threads,
-      [](BsanThread *thread, ProvenanceSet *snap) {
+      [](BsanThread *thread, Snapshot *snap) {
         // Drain the zero-count tables for each thread, as well
         // as the global zero count table. This happens in a separate
         // step from scanning the stacks, since we need to know if a
@@ -155,8 +163,7 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
   // thread's counter starts over from the collection we are about to perform.
   ForEachThread(
       threads,
-      [](BsanThread *thread, ProvenanceSet *) { thread->ResetVisitCount(); },
-      &snap);
+      [](BsanThread *thread, Snapshot *) { thread->ResetVisitCount(); }, &snap);
   // Prune all unreachable nodes, destroying
   // allocations that have had their trees fully pruned.
   // At the moment, we wait until after restarting the
@@ -169,7 +176,7 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
   global_ctx()->CollectGarbage(&snap);
 }
 
-void GlobalContext::CollectGarbage(ProvenanceSet *snap) {
+void GlobalContext::CollectGarbage(Snapshot *snap) {
   ProvenanceSet still_pending;
   pending_.drain([&](BlockIndex idx, BorTagSet &tags) {
     Block *info = BLOCK_PTR(idx);
@@ -179,7 +186,7 @@ void GlobalContext::CollectGarbage(ProvenanceSet *snap) {
       // They might be live on the heap, with a nonzero
       // reference count, or their underlying allocation
       // could be live on the shadow stack under a different tag,
-      DCHECK(!snap->contains({tag, info}));
+      DCHECK(!snap->live.contains({tag, info}));
     });
     auto status = __bsan_prune(info, tags.data(), tags.size());
     if (status == PruneResult::Remove)
@@ -187,7 +194,7 @@ void GlobalContext::CollectGarbage(ProvenanceSet *snap) {
     if (status == PruneResult::Eject) {
       // Every tag has been removed from the tree.
       // The reference count for this allocation is zero.
-      if (!snap->contains(idx)) {
+      if (!snap->live.contains(idx)) {
         // The root is no longer present on any
         // of the shadow stacks. We can retire it.
         {
@@ -241,7 +248,7 @@ void GlobalContext::requestGC() {
         {
           {
 
-            ProvenanceSet snap;
+            Snapshot snap;
             RunGarbageCollector(snap, threads);
           }
         }

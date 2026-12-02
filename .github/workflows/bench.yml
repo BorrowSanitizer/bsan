@@ -4,7 +4,8 @@ on:
     branches: [ "main" ]
     paths:
       - bsan-rt/**
-      - bsan-pass/**
+      - llvm-pass/**
+      - llvm-rt/**
       - cargo-bsan/**
       - bsan-script/**
       - tests/benches/**

@@ -1,3 +1,11 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
 #ifndef BSAN_GLOBAL_H
 #define BSAN_GLOBAL_H
 
@@ -6,6 +14,15 @@
 #include "bsan_thread.h"
 
 namespace __bsan {
+
+struct Snapshot {
+public:
+  Snapshot() {};
+  // The set of borrow tags that are currently
+  // reachable from any of the shadow stacks.
+  ProvenanceSet live;
+};
+
 // Global state associated with the runtime.
 struct GlobalContext {
 public:
@@ -58,16 +75,16 @@ private:
   // and deallocation in contexts where a thread has yet to be
   // initialized.
   BlockAllocator::Cache block_cache_;
-  void RunGarbageCollector(ProvenanceSet &snap, ScopedThreadLock &threads);
+  void RunGarbageCollector(Snapshot &snap, ScopedThreadLock &threads);
   // Iterates over every thread's zero-count-table, merging its contents into
   // the set of pending provenance values. We only add values to the pending set
   // if they are not present on any shadow stack. Values that we add to the
   // pending set are also removed from their thread's zero-count-table.
-  static void MergeZeroCounts(ProvenanceSet *snap, ProvenanceSet &zct);
+  static void MergeZeroCounts(Snapshot *snap, ProvenanceSet &zct);
   // Drains the contents of the pending provenance set, pruning the associated
   // state from the tree for each allocation. Ejects any retired allocation
   // objects that are confirmed to be unreachable.
-  void CollectGarbage(ProvenanceSet *snap);
+  void CollectGarbage(Snapshot *snap);
 
   // Guards `at_exit_stack_`.
   Mutex at_exit_lock_;

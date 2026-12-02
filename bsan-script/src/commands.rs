@@ -73,8 +73,8 @@ impl Command {
 
     fn fmt(env: &mut BsanEnv, check: bool) -> Result<()> {
         env.fmt(check)?;
-        BsanPass::fmt(env, check)?;
-        CompilerRt::fmt(env, check)
+        LlvmPass::fmt(env, check)?;
+        LlvmRt::fmt(env, check)
     }
 
     fn ui(
@@ -126,7 +126,7 @@ impl Command {
     }
 
     fn opt(env: &mut BsanEnv, args: &[String]) -> Result<()> {
-        let pass = env.build_artifact(BsanPass, args)?;
+        let pass = env.build_artifact(LlvmPass, args)?;
         let pass = pass.to_str().unwrap();
         let opt = env.target_binary("opt");
         cmdq!(env.sh, "{opt} --load-pass-plugin={pass} -passes=bsan {args...}").run()?;
@@ -135,7 +135,7 @@ impl Command {
 
     fn inst(env: &mut BsanEnv, file: String, debug: bool, args: &[String]) -> Result<()> {
         env.in_mode(Mode::Release, |env| {
-            let plugin = env.build_artifact(BsanPass, &[])?;
+            let plugin = env.build_artifact(LlvmPass, &[])?;
 
             let rust_runtime = if debug {
                 env.build_artifact(BsanRt, &["--features".to_string(), "debug".to_string()])?
@@ -143,7 +143,7 @@ impl Command {
                 env.build_artifact(BsanRt, &[])?
             };
 
-            let llvm_runtime = env.build_artifact(CompilerRt, &[])?;
+            let llvm_runtime = env.build_artifact(LlvmRt, &[])?;
             let cargo_bsan = env.build_artifact(CargoBsan, &[])?;
             let sysroot_dir = path!(&env.target_dir / "sysroot");
 
@@ -293,9 +293,9 @@ fn run_tests(env: &mut BsanEnv, config: TestConfig<'_>) -> Result<(), anyhow::Er
         let rust_runtime = env.with_flags("RUSTFLAGS", &["-Cdebug-assertions=on"], |env| {
             env.build_artifact(BsanRt, args)
         })?;
-        let llvm_runtime = env.build_artifact(CompilerRt, args)?;
+        let llvm_runtime = env.build_artifact(LlvmRt, args)?;
 
-        let pass = env.build_artifact(BsanPass, args)?;
+        let pass = env.build_artifact(LlvmPass, args)?;
         let symbolizer = env.sysroot_binary("llvm-symbolizer");
 
         env_guards.push(env.sh.push_env("BSAN_RT_RUST", &rust_runtime));
@@ -348,14 +348,14 @@ fn run_tests(env: &mut BsanEnv, config: TestConfig<'_>) -> Result<(), anyhow::Er
 pub enum Component {
     CargoBsan,
     BsanRt,
-    CompilerRt,
-    BsanPass,
+    LlvmRt,
+    LlvmPass,
 }
 
 #[macro_export]
 macro_rules! all_components {
     () => {
-        [Component::CargoBsan, Component::BsanRt, Component::CompilerRt, Component::BsanPass]
+        [Component::CargoBsan, Component::BsanRt, Component::LlvmRt, Component::LlvmPass]
     };
 }
 
@@ -366,8 +366,8 @@ impl Deref for Component {
         match self {
             Component::CargoBsan => &CargoBsan,
             Component::BsanRt => &BsanRt,
-            Component::CompilerRt => &CompilerRt,
-            Component::BsanPass => &BsanPass,
+            Component::LlvmRt => &LlvmRt,
+            Component::LlvmPass => &LlvmPass,
         }
     }
 }
@@ -459,17 +459,17 @@ static RT_FLAGS: &[&str] = &[
     "-Crelocation-model=pic",
 ];
 
-struct CompilerRt;
-impl CompilerRt {
+struct LlvmRt;
+impl LlvmRt {
     fn cmake(env: &mut BsanEnv) -> Result<Config> {
-        let output_dir = path!(env.artifact_dir() / "compiler-rt");
+        let output_dir = path!(env.artifact_dir() / "llvm-rt");
         let src_dir = path!(env.toolchain_config.llvm_dir / "compiler-rt");
         let crt_include = path!(src_dir / "include");
         let sanitizer_common = path!(src_dir / "lib");
 
         let llvm_cmake = path!(env.toolchain_config.llvm_dir / "llvm" / "cmake");
         let cmake_common = path!(env.toolchain_config.llvm_dir / "cmake");
-        let hook = path!(env.root_dir / "bsan-rt" / "llvm-wrapper" / "compiler-rt-hook.cmake");
+        let hook = path!(env.root_dir / "llvm-rt" / "hook.cmake");
 
         // On AArch64, atomics are lowered to calls to "outline" helpers functions, like `__aarch64_swp1_acq`.
         // These functions are implemented in assembly by Rust's `compiler_builtins`. These used to be declared
@@ -506,7 +506,7 @@ impl CompilerRt {
             cfg.define("COMPILER_RT_DEBUG", "ON");
         }
 
-        cfg.build_target(&CompilerRt.artifact(env));
+        cfg.build_target(&LlvmRt.artifact(env));
         Ok(cfg)
     }
 
@@ -522,7 +522,7 @@ impl CompilerRt {
     }
 }
 
-impl Buildable for CompilerRt {
+impl Buildable for LlvmRt {
     fn artifact(&self, env: &BsanEnv) -> String {
         let host = &env.toolchain_config.meta.host;
         let arch = host.split("-").next().unwrap_or_else(|| {
@@ -607,19 +607,19 @@ impl Buildable for BsanRt {
     }
 }
 
-struct BsanPass;
+struct LlvmPass;
 
-impl BsanPass {
+impl LlvmPass {
     fn cmake(env: &mut BsanEnv) -> Result<Config> {
-        let source_dir = path!(env.root_dir / "bsan-pass");
-        let output_dir = path!(env.artifact_dir() / "bsan-pass");
+        let source_dir = path!(env.root_dir / "llvm-pass");
+        let output_dir = path!(env.artifact_dir() / "llvm-pass");
         let mut cfg = env.llvm_cmake(&source_dir, &output_dir, &[], &[])?;
         cfg.define("BSAN_CLANG_FORMAT", env.sysroot_binary("clang-format"));
         Ok(cfg)
     }
 
     fn fmt(env: &mut BsanEnv, check: bool) -> Result<()> {
-        let mut cfg = BsanPass::cmake(env)?;
+        let mut cfg = LlvmPass::cmake(env)?;
         cfg.define("BSAN_CLANG_FORMAT", env.sysroot_binary("clang-format"));
         if check {
             cfg.build_target("clang-format-check");
@@ -631,7 +631,7 @@ impl BsanPass {
     }
 }
 
-impl Buildable for BsanPass {
+impl Buildable for LlvmPass {
     fn artifact(&self, _env: &BsanEnv) -> String {
         #[cfg(target_os = "macos")]
         let artifact = "libbsan_plugin.dylib";
@@ -645,7 +645,7 @@ impl Buildable for BsanPass {
     }
 
     fn build(&self, env: &mut BsanEnv, _args: &[String]) -> Result<Option<PathBuf>> {
-        let mut cfg = BsanPass::cmake(env)?;
+        let mut cfg = LlvmPass::cmake(env)?;
         cfg.build_target("bsan_plugin");
         cfg.pic(true);
         let path = cfg.build();
