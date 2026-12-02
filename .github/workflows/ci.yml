@@ -10,6 +10,11 @@ on:
   schedule:
     - cron: '0 0 * * *'
   workflow_dispatch: 
+# Only allow one CI run to execute per pull request. 
+# Runs on `main` and `experimental` are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
 jobs:
@@ -23,6 +28,7 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
     runs-on: '${{ matrix.config.os }}'
+    timeout-minutes: 30
     container:
       image: ghcr.io/borrowsanitizer/bsan:${{ (github.base_ref || github.ref_name) == 'experimental' && 'experimental' || 'latest' }}
       credentials:
