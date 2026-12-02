@@ -27,6 +27,14 @@ jobs:
             os: ubuntu-24.04-arm
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+        # `lint` runs formatting and clippy; `test` runs the unit and ui tests.
+        stage: [lint, test]
+        # Linting doesn't depend on the architecture, so it only runs on x86.
+        exclude:
+          - config:
+              target: aarch64-unknown-linux-gnu
+              os: ubuntu-24.04-arm
+            stage: lint
     runs-on: '${{ matrix.config.os }}'
     timeout-minutes: 30
     container:
@@ -34,7 +42,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.github_token }}
-    name: '${{ matrix.config.target }}'
+    name: '${{ matrix.config.target }} (${{ matrix.stage }})'
     steps:
     - uses: actions/checkout@v7.0.1
       with:
@@ -43,4 +51,4 @@ jobs:
       run: |
         ln -s /root/.rustup/ $HOME/.rustup
     - name: CI
-      run: ./xb ci --allow-unsafe-deps
+      run: ./xb ci --allow-unsafe-deps --only ${{ matrix.stage }}

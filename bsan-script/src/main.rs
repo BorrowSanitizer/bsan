@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Parser;
-use commands::Component;
+use commands::{CiStage, Component};
 //mod commands;
 mod commands;
 mod env;
@@ -34,6 +34,10 @@ pub enum Command {
         // to ensure that users aren't downloading these and running them by default.
         #[arg(long)]
         allow_unsafe_deps: bool,
+        /// Run only one stage, so that CI can run the stages as parallel jobs:
+        /// `lint` (formatting and clippy) or `test` (unit and ui tests).
+        #[arg(long, value_enum)]
+        only: Option<CiStage>,
     },
     /// Build documentation.
     Doc {

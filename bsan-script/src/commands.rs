@@ -26,7 +26,8 @@ impl Command {
         match self {
             Command::Setup => Self::setup(env),
             Command::Clean => Self::clean(env),
-            Command::CI { args, allow_unsafe_deps } => Self::ci(env, &args, allow_unsafe_deps),
+            Command::CI { args, allow_unsafe_deps, only } =>
+                Self::ci(env, &args, allow_unsafe_deps, only),
             Command::Doc { components, args } =>
                 components.iter().try_for_each(|c| c.doc(env, &args)),
             Command::Bin { binary_name, args } => Self::bin(env, binary_name, &args),
@@ -102,15 +103,27 @@ impl Command {
         Ok(())
     }
 
-    fn ci(env: &mut BsanEnv, args: &[String], allow_unsafe_deps: bool) -> Result<()> {
+    fn ci(
+        env: &mut BsanEnv,
+        args: &[String],
+        allow_unsafe_deps: bool,
+        only: Option<CiStage>,
+    ) -> Result<()> {
         let components = crate::all_components!();
+        let lint = only != Some(CiStage::Test);
+        let test = only != Some(CiStage::Lint);
         env.with_flags("RUSTFLAGS", &["-Dwarnings"], |env| {
-            // We want to ensure that all formatting steps are completed for every component
-            // before we try running more expensive checks, like unit and integration tests.
-            Self::fmt(env, true)?;
-            components.iter().try_for_each(|c| c.clippy(env, args))?;
-            components.iter().try_for_each(|c| c.test(env, args))?;
-            Self::ui(env, false, false, allow_unsafe_deps, true, &[])
+            if lint {
+                // We want to ensure that all formatting steps are completed for every component
+                // before we try running more expensive checks, like unit and integration tests.
+                Self::fmt(env, true)?;
+                components.iter().try_for_each(|c| c.clippy(env, args))?;
+            }
+            if test {
+                components.iter().try_for_each(|c| c.test(env, args))?;
+                Self::ui(env, false, false, allow_unsafe_deps, true, &[])?;
+            }
+            Ok(())
         })
     }
 
@@ -341,6 +354,16 @@ fn run_tests(env: &mut BsanEnv, config: TestConfig<'_>) -> Result<(), anyhow::Er
         Ok(())
     })?;
     Ok(())
+}
+
+/// The stages of `xb ci`, which CI runs as separate jobs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[clap(rename_all = "kebab-case")]
+pub enum CiStage {
+    /// Formatting and clippy.
+    Lint,
+    /// Unit tests, the ui tests, and the tests of `cargo bsan`.
+    Test,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
