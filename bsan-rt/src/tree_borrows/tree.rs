@@ -296,10 +296,10 @@ impl LocationState {
         if !transition.is_noop() {
             let node = nodes.get_mut(idx).unwrap();
 
-            // Deallocation will only trigger undefined behavior if a node has 
+            // Deallocation will only trigger undefined behavior if a node has
             // a strong protector, which will be caught by `perform_access` above.
             // Otherwise, we do not need to record history, because the entire tree
-            // will be removed once this operation succeeds. 
+            // will be removed once this operation succeeds.
             if global_ctx.flags.node_debug_info
                 && !matches!(diagnostics.access_cause, AccessCause::Dealloc)
             {
@@ -806,6 +806,7 @@ impl LocationTree {
         nodes: &mut UniValMap<Node>,
         access_source: Option<UniIndex>,
         access_kind: AccessKind,
+        access_cause: AccessCause,
         visit_children: ChildrenVisitMode,
         diagnostics: &DiagnosticInfo,
         min_exposed_child: Option<BorTag>,
@@ -822,9 +823,13 @@ impl LocationTree {
                 visits,
             )?)
         } else {
+            let visit_children =
+                matches!(visit_children, ChildrenVisitMode::VisitChildrenOfAccessed);
+            let is_deallocation = matches!(access_cause, AccessCause::Dealloc);
             // `SkipChildrenOfAccessed` only gets set on protector release, which only
-            // occurs on a known node.
-            assert!(matches!(visit_children, ChildrenVisitMode::VisitChildrenOfAccessed));
+            // occurs on a known node, or if this is a deallocation and the tree does not
+            // contain any protected tags.
+            assert!(visit_children || is_deallocation);
             None
         };
 
@@ -1186,7 +1191,6 @@ impl Tree for LazyTree {
     fn perform_access(
         &mut self,
         global_ctx: &GlobalCtx,
-
         tag: BorTag,
         access_range: AllocRange,
         access_kind: AccessKind,
@@ -1402,13 +1406,22 @@ impl Tree for EagerTree {
                 span,
                 transition_range: loc_range,
             };
+
+            let visit_mode =
+                if self.num_protected == 0 && matches!(access_cause, AccessCause::Dealloc) {
+                    ChildrenVisitMode::SkipChildrenOfAccessed
+                } else {
+                    ChildrenVisitMode::VisitChildrenOfAccessed
+                };
+
             loc.perform_access(
                 global_ctx,
                 self.roots.iter().copied(),
                 &mut self.nodes,
                 source_idx,
                 access_kind,
-                ChildrenVisitMode::VisitChildrenOfAccessed,
+                access_cause,
+                visit_mode,
                 &diagnostics,
                 /* min_exposed_child */ None,
                 &mut visits,
@@ -1526,8 +1539,9 @@ impl Tree for EagerTree {
                 && let Some(access_kind) = p.permission.protector_end_access()
                 && p.accessed
             {
+                let access_cause = AccessCause::FnExit(access_kind);
                 let diagnostics = DiagnosticInfo {
-                    access_cause: AccessCause::FnExit(access_kind),
+                    access_cause,
                     access_range: None,
                     alloc_id,
                     span,
@@ -1539,6 +1553,7 @@ impl Tree for EagerTree {
                     &mut self.nodes,
                     Some(source_idx),
                     access_kind,
+                    access_cause,
                     ChildrenVisitMode::SkipChildrenOfAccessed,
                     &diagnostics,
                     min_exposed_child,
