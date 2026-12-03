@@ -12,7 +12,7 @@ BSAN_FLAG(uptr, stacktrace_max_len, 3,
 BSAN_FLAG(uptr, visits_per_gc, 150000,
           "Trigger a garbage collection request once any single thread has"
           "visited this many tree nodes. 0 disables the garbage collector.")
-BSAN_FLAG(bool, wildcard, true,
+BSAN_FLAG(bool, wildcard, false,
           "Use wildcard provenance semantics.")
 BSAN_FLAG(uptr, tree_gc_min_nodes, 64,
           "Only prune borrow trees with more than this many nodes."

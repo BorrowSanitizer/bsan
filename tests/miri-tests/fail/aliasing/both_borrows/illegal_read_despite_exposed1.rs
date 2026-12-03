@@ -1,4 +1,5 @@
 //@run:1
+//@rustc-env: BSAN_OPTIONS=wildcard=1,dump_registers=0
 //miri: @revisions: stack tree
 //miri: @compile-flags: -Zmiri-permissive-provenance
 //miri: @[tree]compile-flags: -Zmiri-tree-borrows

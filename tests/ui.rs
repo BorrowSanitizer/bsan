@@ -144,7 +144,6 @@ fn run_tests(
 
     let default_options = [
         ("stacktrace_max_len", "3"),
-        ("wildcard", "1"),
         ("node_debug_info", "1"),
         ("dump_registers", "0"),
     ]
