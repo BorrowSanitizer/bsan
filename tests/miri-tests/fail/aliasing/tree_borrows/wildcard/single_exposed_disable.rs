@@ -1,4 +1,5 @@
 //@run:1
+//@rustc-env: BSAN_OPTIONS=wildcard=1,dump_registers=0
 //miri: @compile-flags: -Zmiri-tree-borrows -Zmiri-permissive-provenance
 
 /// Checks that with only one exposed reference, that if this reference gets
