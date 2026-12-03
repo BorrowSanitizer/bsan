@@ -123,6 +123,8 @@ pub struct EagerTree {
     /// duplicates. Lets [`Self::remove_useless_children`] revisit them without scanning every
     /// node.
     pub(super) dead_persisting: SmallVec<[BorTag; 2]>,
+    /// The number of nodes in the tree that are protected.
+    pub(super) num_protected: u32,
 }
 
 /// A tree that is lazily initialized: starts as `Uninit` (storing only the root tag, size, and
@@ -294,7 +296,13 @@ impl LocationState {
         if !transition.is_noop() {
             let node = nodes.get_mut(idx).unwrap();
 
-            if global_ctx.flags.node_debug_info {
+            // Deallocation will only trigger undefined behavior if a node has 
+            // a strong protector, which will be caught by `perform_access` above.
+            // Otherwise, we do not need to record history, because the entire tree
+            // will be removed once this operation succeeds. 
+            if global_ctx.flags.node_debug_info
+                && !matches!(diagnostics.access_cause, AccessCause::Dealloc)
+            {
                 // Record the event as part of the history.
                 node.debug_info
                     .history
@@ -494,6 +502,7 @@ impl EagerTree {
             locations,
             tag_mapping,
             dead_persisting: SmallVec::default(),
+            num_protected: 0,
         }
     }
 
@@ -1335,6 +1344,9 @@ impl Tree for EagerTree {
             self.roots.push(idx);
         }
 
+        if protected {
+            self.num_protected += 1;
+        }
         let mut min_sifa = default_strongest_idempotent;
         for (Range { start, end }, &perm) in
             inside_perms.iter(Size::from_bytes(0), inside_perms.size())
@@ -1425,6 +1437,15 @@ impl Tree for EagerTree {
             visits_since_gc,
         )?;
 
+        // If the access succeeds, then only protected nodes
+        // can trigger undefined behavior on deallocation. If the
+        // tree has no protectors, then we can return immediately
+        // without registering the effect of the access on any other
+        // nodes.
+        if self.num_protected == 0 {
+            return Ok(());
+        }
+
         let start_idx =
             if tag == BorTag::WILDCARD { None } else { Some(self.tag_mapping.get(&tag).unwrap()) };
 
@@ -1478,6 +1499,7 @@ impl Tree for EagerTree {
         }
         Ok(())
     }
+
     fn perform_protector_end_access(
         &mut self,
         global_ctx: &GlobalCtx,
@@ -1533,6 +1555,7 @@ impl Tree for EagerTree {
         // Remove the protector from the node.
         let node = self.nodes.get_mut(source_idx).unwrap();
         node.protector_kind = None;
+        self.num_protected -= 1;
 
         Ok(())
     }
