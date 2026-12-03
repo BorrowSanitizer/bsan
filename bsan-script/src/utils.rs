@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use path_macro::path;
 use rustc_version::VersionMeta;
-use strum::IntoEnumIterator;
-use strum_macros::EnumIter;
+use strum::{EnumIter, IntoEnumIterator};
 use xshell::{Cmd, Shell, cmd};
 use xz2::bufread::XzDecoder;
 
