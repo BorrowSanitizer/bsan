@@ -6,8 +6,6 @@ use super::data_structures::{UniIndex, UniValMap};
 use super::perms::AccessKind;
 use super::tree::{AccessRelatedness, Node};
 use crate::BorTag;
-#[cfg(feature = "expensive-consistency-checks")]
-use crate::alloc_guard::GlobalState;
 
 /// Represents the maximum access level that is possible.
 ///
@@ -248,11 +246,10 @@ impl EagerTree {
 impl EagerTree {
     /// Checks that the wildcard tracking data structure is internally consistent and
     /// has the correct `exposed_as` values.
-    pub fn verify_wildcard_consistency(&self, global: &GlobalState) {
+    pub fn verify_wildcard_consistency(&self) {
         // We rely on the fact that `roots` is ordered according to tag from low to high.
         assert!(self.roots.is_sorted_by_key(|idx| self.nodes.get(*idx).unwrap().tag));
 
-        let protected_tags = &global.borrow().protected_tags;
         for (_, loc) in self.locations.iter_all() {
             let exposed_cache = &loc.exposed_cache;
             let perms = &loc.perms;
@@ -263,8 +260,7 @@ impl EagerTree {
                     let perm =
                         perms.get(id).copied().unwrap_or_else(|| node.default_location_state());
 
-                    perm.permission()
-                        .strongest_allowed_local_access(protected_tags.contains_key(&node.tag))
+                    perm.permission().strongest_allowed_local_access(node.protector_kind.is_some())
                 } else {
                     WildcardAccessLevel::None
                 };
