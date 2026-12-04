@@ -1521,8 +1521,12 @@ impl Tree for EagerTree {
         if self.roots.len() > 1 {
             self.verify_wildcard_consistency(global);
         }
-
-        let source_idx = self.tag_mapping.get(&tag).unwrap();
+        
+        let source_idx: UniIndex = self.tag_mapping.get(&tag).unwrap();
+        let node = self.nodes.get(source_idx).unwrap();
+        if node.protector_kind.is_none() {
+            return Ok(());
+        }
 
         let min_exposed_child = if self.roots.len() > 1 {
             LocationTree::get_min_exposed_child(source_idx, &self.nodes)
@@ -1563,9 +1567,7 @@ impl Tree for EagerTree {
         // the protector was active may be permitted again.
         self.update_exposure_for_protector_release(tag);
 
-        // Remove the protector from the node.
         let node = self.nodes.get_mut(source_idx).unwrap();
-        assert!(node.protector_kind.is_some());
         node.protector_kind = None;
         self.num_protected -= 1;
         Ok(())
