@@ -1521,8 +1521,15 @@ impl Tree for EagerTree {
         if self.roots.len() > 1 {
             self.verify_wildcard_consistency(global);
         }
-        
+
         let source_idx: UniIndex = self.tag_mapping.get(&tag).unwrap();
+
+        // It's actually possible for a node to reach this state without being
+        // protected. If we have a ZST reference that's out-of-bounds, then we
+        // will skip its function-entry retag, but we will store its provenance
+        // to a statically allocated "protected provenance" slot. We apply
+        // protector end accesses to every value in these slots, regardless of
+        // whether the function-entry retag succeeded.
         let node = self.nodes.get(source_idx).unwrap();
         if node.protector_kind.is_none() {
             return Ok(());
