@@ -35,6 +35,7 @@ pub enum ContinueTraversal {
 pub enum ChildrenVisitMode {
     VisitChildrenOfAccessed,
     SkipChildrenOfAccessed,
+    SkipChildrenAndCousinsOfAccessed,
 }
 
 enum RecursionState {
@@ -122,18 +123,22 @@ where
         let mut last_node = accessed_node;
         while let Some(current) = this.nodes.get(last_node).unwrap().parent {
             self.propagate_at(this, current, AccessRelatedness::LocalAccess)?;
-            let node = this.nodes.get(current).unwrap();
-            // We `rev()` here because we reverse the entire stack later.
-            for &child in node.children.iter().rev() {
-                if last_node == child {
-                    continue;
+
+            if !matches!(visit_children, ChildrenVisitMode::SkipChildrenAndCousinsOfAccessed) {
+                let node: &Node = this.nodes.get(current).unwrap();
+                // We `rev()` here because we reverse the entire stack later.
+                for &child in node.children.iter().rev() {
+                    if last_node == child {
+                        continue;
+                    }
+                    self.stack.push((
+                        child,
+                        AccessRelatedness::ForeignAccess,
+                        RecursionState::BeforeChildren,
+                    ));
                 }
-                self.stack.push((
-                    child,
-                    AccessRelatedness::ForeignAccess,
-                    RecursionState::BeforeChildren,
-                ));
             }
+
             last_node = current;
         }
         // Reverse the stack, as discussed above.
@@ -266,6 +271,24 @@ impl<'tree, T> TreeVisitor<'tree, T> {
         // For this we go bottom-up, but also allow f_continue to skip entire
         // subtrees from being visited if it would be a NOP.
         stack.finish_foreign_accesses(&mut self)?;
+        Ok(root)
+    }
+
+    pub fn traverse_direct_ancestors<Err>(
+        mut self,
+        start_idx: UniIndex,
+        f_continue: impl Fn(&NodeAppArgs<'_, T>) -> ContinueTraversal,
+        f_propagate: impl FnMut(NodeAppArgs<'_, T>) -> Result<(), Err>,
+    ) -> Result<UniIndex, Err> {
+        let mut stack = TreeVisitorStack::new(f_continue, f_propagate);
+        // Visits the accessed node itself, and all its parents, i.e. all nodes
+        // undergoing a child access. Also pushes the other cousin nodes to the
+        // stack, but not the children of the accessed node.
+        let root = stack.go_upwards_from_accessed(
+            &mut self,
+            start_idx,
+            ChildrenVisitMode::SkipChildrenAndCousinsOfAccessed,
+        )?;
         Ok(root)
     }
 

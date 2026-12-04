@@ -295,14 +295,7 @@ impl LocationState {
         let transition = self.perform_access(access_kind, relatedness, protected)?;
         if !transition.is_noop() {
             let node = nodes.get_mut(idx).unwrap();
-
-            // Deallocation will only trigger undefined behavior if a node has
-            // a strong protector, which will be caught by `perform_access` above.
-            // Otherwise, we do not need to record history, because the entire tree
-            // will be removed once this operation succeeds.
-            if global_ctx.flags.node_debug_info
-                && !matches!(diagnostics.access_cause, AccessCause::Dealloc)
-            {
+            if global_ctx.flags.node_debug_info && !diagnostics.skip {
                 // Record the event as part of the history.
                 node.debug_info
                     .history
@@ -806,7 +799,6 @@ impl LocationTree {
         nodes: &mut UniValMap<Node>,
         access_source: Option<UniIndex>,
         access_kind: AccessKind,
-        access_cause: AccessCause,
         visit_children: ChildrenVisitMode,
         diagnostics: &DiagnosticInfo,
         min_exposed_child: Option<BorTag>,
@@ -823,13 +815,9 @@ impl LocationTree {
                 visits,
             )?)
         } else {
-            let visit_children =
-                matches!(visit_children, ChildrenVisitMode::VisitChildrenOfAccessed);
-            let is_deallocation = matches!(access_cause, AccessCause::Dealloc);
             // `SkipChildrenOfAccessed` only gets set on protector release, which only
-            // occurs on a known node, or if this is a deallocation and the tree does not
-            // contain any protected tags.
-            assert!(visit_children || is_deallocation);
+            // occurs on a known node
+            assert!(!matches!(visit_children, ChildrenVisitMode::SkipChildrenOfAccessed));
             None
         };
 
@@ -947,6 +935,10 @@ impl LocationTree {
 
         let visitor = TreeVisitor { nodes, data: self };
         let result = match visit_children {
+            ChildrenVisitMode::SkipChildrenAndCousinsOfAccessed =>
+                visitor
+                    .traverse_direct_ancestors(access_source, node_skipper, node_app)
+                    .map_err(|e| e.into()),
             ChildrenVisitMode::VisitChildrenOfAccessed =>
                 visitor
                     .traverse_this_parents_children_other(access_source, node_skipper, node_app)
@@ -1398,6 +1390,8 @@ impl Tree for EagerTree {
         // `visits_since_gc` is only written once per access.
         let mut visits: u32 = 0;
 
+        let skip = matches!(access_cause, AccessCause::Dealloc) && self.num_protected == 0;
+
         for (loc_range, loc) in self.locations.iter_mut(access_range.start, access_range.size) {
             let diagnostics = DiagnosticInfo {
                 access_cause,
@@ -1405,11 +1399,12 @@ impl Tree for EagerTree {
                 alloc_id,
                 span,
                 transition_range: loc_range,
+                skip,
             };
 
             let visit_mode =
                 if self.num_protected == 0 && matches!(access_cause, AccessCause::Dealloc) {
-                    ChildrenVisitMode::SkipChildrenOfAccessed
+                    ChildrenVisitMode::SkipChildrenAndCousinsOfAccessed
                 } else {
                     ChildrenVisitMode::VisitChildrenOfAccessed
                 };
@@ -1420,7 +1415,6 @@ impl Tree for EagerTree {
                 &mut self.nodes,
                 source_idx,
                 access_kind,
-                access_cause,
                 visit_mode,
                 &diagnostics,
                 /* min_exposed_child */ None,
@@ -1452,9 +1446,7 @@ impl Tree for EagerTree {
 
         // If the access succeeds, then only protected nodes
         // can trigger undefined behavior on deallocation. If the
-        // tree has no protectors, then we can return immediately
-        // without registering the effect of the access on any other
-        // nodes.
+        // tree has no protectors, then we can return immediately.
         if self.num_protected == 0 {
             return Ok(());
         }
@@ -1469,6 +1461,7 @@ impl Tree for EagerTree {
                 transition_range: loc_range,
                 access_range: Some(access_range),
                 access_cause: AccessCause::Dealloc,
+                skip: self.num_protected == 0,
             };
             let mut check_tree = |idx| {
                 TreeVisitor { nodes: &mut self.nodes, data: loc }
@@ -1546,6 +1539,7 @@ impl Tree for EagerTree {
                     alloc_id,
                     span,
                     transition_range: loc_range,
+                    skip: false,
                 };
                 loc.perform_access(
                     global_ctx,
@@ -1553,7 +1547,6 @@ impl Tree for EagerTree {
                     &mut self.nodes,
                     Some(source_idx),
                     access_kind,
-                    access_cause,
                     ChildrenVisitMode::SkipChildrenOfAccessed,
                     &diagnostics,
                     min_exposed_child,
@@ -1569,9 +1562,9 @@ impl Tree for EagerTree {
 
         // Remove the protector from the node.
         let node = self.nodes.get_mut(source_idx).unwrap();
+        assert!(node.protector_kind.is_some());
         node.protector_kind = None;
         self.num_protected -= 1;
-
         Ok(())
     }
 
