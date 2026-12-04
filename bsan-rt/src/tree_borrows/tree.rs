@@ -28,7 +28,7 @@ use super::diagnostics::{
 use super::foreign_access_skipping::IdempotentForeignAccess;
 use super::perms::{AccessKind, PermTransition, Permission};
 use super::refcount::RefCount;
-use super::tree_visitor::{ChildrenVisitMode, ContinueTraversal, NodeAppArgs, TreeVisitor};
+use super::tree_visitor::{ContinueTraversal, NodeAppArgs, TreeVisitor, VisitMode};
 use super::wildcard::{ExposedCache, WildcardAccessLevel};
 use crate::errors::UBResult;
 use crate::helpers::{AllocRange, Size};
@@ -623,6 +623,9 @@ impl EagerTree {
             loc.exposed_cache.remove(this);
         }
         self.tag_mapping.remove(&node.tag);
+        if node.protector_kind.is_some() {
+            self.num_protected -= 1;
+        }
     }
 
     /// Removes from the tree the nodes for the given *dead* tags, wherever
@@ -799,7 +802,7 @@ impl LocationTree {
         nodes: &mut UniValMap<Node>,
         access_source: Option<UniIndex>,
         access_kind: AccessKind,
-        visit_children: ChildrenVisitMode,
+        visit_children: VisitMode,
         diagnostics: &DiagnosticInfo,
         min_exposed_child: Option<BorTag>,
         visits: &mut u32,
@@ -817,7 +820,7 @@ impl LocationTree {
         } else {
             // `SkipChildrenOfAccessed` only gets set on protector release, which only
             // occurs on a known node
-            assert!(!matches!(visit_children, ChildrenVisitMode::SkipChildrenOfAccessed));
+            assert!(!matches!(visit_children, VisitMode::SkipChildrenOfAccessed));
             None
         };
 
@@ -832,7 +835,7 @@ impl LocationTree {
             // than the child tag this means we only need to skip subtrees with a root tag larger
             // than `min_exposed_child`. Once we find such a root, we can leave the loop because roots
             // are sorted by tag.
-            if matches!(visit_children, ChildrenVisitMode::SkipChildrenOfAccessed)
+            if matches!(visit_children, VisitMode::SkipChildrenOfAccessed)
                 && let Some(min_exposed_child) = min_exposed_child
                 && tag > min_exposed_child
             {
@@ -879,7 +882,7 @@ impl LocationTree {
         access_source: UniIndex,
         nodes: &mut UniValMap<Node>,
         access_kind: AccessKind,
-        visit_children: ChildrenVisitMode,
+        visit_children: VisitMode,
         diagnostics: &DiagnosticInfo,
         visits: &mut u32,
     ) -> UBResult<UniIndex> {
@@ -935,15 +938,15 @@ impl LocationTree {
 
         let visitor = TreeVisitor { nodes, data: self };
         let result = match visit_children {
-            ChildrenVisitMode::SkipChildrenAndCousinsOfAccessed =>
+            VisitMode::OnlyVisitDirectAncestors =>
                 visitor
                     .traverse_direct_ancestors(access_source, node_skipper, node_app)
                     .map_err(|e| e.into()),
-            ChildrenVisitMode::VisitChildrenOfAccessed =>
+            VisitMode::VisitChildrenOfAccessed =>
                 visitor
                     .traverse_this_parents_children_other(access_source, node_skipper, node_app)
                     .map_err(|e| e.into()),
-            ChildrenVisitMode::SkipChildrenOfAccessed =>
+            VisitMode::SkipChildrenOfAccessed =>
                 visitor
                     .traverse_nonchildren(access_source, node_skipper, node_app)
                     .map_err(|e| e.into()),
@@ -1392,6 +1395,13 @@ impl Tree for EagerTree {
 
         let skip = matches!(access_cause, AccessCause::Dealloc) && self.num_protected == 0;
 
+        let visit_mode = if self.num_protected == 0 && matches!(access_cause, AccessCause::Dealloc)
+        {
+            VisitMode::OnlyVisitDirectAncestors
+        } else {
+            VisitMode::VisitChildrenOfAccessed
+        };
+
         for (loc_range, loc) in self.locations.iter_mut(access_range.start, access_range.size) {
             let diagnostics = DiagnosticInfo {
                 access_cause,
@@ -1401,13 +1411,6 @@ impl Tree for EagerTree {
                 transition_range: loc_range,
                 skip,
             };
-
-            let visit_mode =
-                if self.num_protected == 0 && matches!(access_cause, AccessCause::Dealloc) {
-                    ChildrenVisitMode::SkipChildrenAndCousinsOfAccessed
-                } else {
-                    ChildrenVisitMode::VisitChildrenOfAccessed
-                };
 
             loc.perform_access(
                 global_ctx,
@@ -1461,7 +1464,7 @@ impl Tree for EagerTree {
                 transition_range: loc_range,
                 access_range: Some(access_range),
                 access_cause: AccessCause::Dealloc,
-                skip: self.num_protected == 0,
+                skip: false,
             };
             let mut check_tree = |idx| {
                 TreeVisitor { nodes: &mut self.nodes, data: loc }
@@ -1547,7 +1550,7 @@ impl Tree for EagerTree {
                     &mut self.nodes,
                     Some(source_idx),
                     access_kind,
-                    ChildrenVisitMode::SkipChildrenOfAccessed,
+                    VisitMode::SkipChildrenOfAccessed,
                     &diagnostics,
                     min_exposed_child,
                     &mut visits,

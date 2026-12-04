@@ -91,7 +91,7 @@ pub struct DiagnosticInfo {
     pub access_range: Option<AllocRange>,
     /// The action that caused the access.
     pub access_cause: AccessCause,
-    /// If history should be recorded.
+    /// Skip recording history altogether.
     pub skip: bool,
 }
 impl DiagnosticInfo {
