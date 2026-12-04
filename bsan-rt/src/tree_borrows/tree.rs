@@ -1372,8 +1372,8 @@ impl Tree for EagerTree {
         visits_since_gc: &Cell<u32>,
     ) -> UBResult<()> {
         #[cfg(feature = "expensive-consistency-checks")]
-        if self.roots.len() > 1 || matches!(prov, ProvenanceExtra::Wildcard) {
-            self.verify_wildcard_consistency(global);
+        if self.roots.len() > 1 || matches!(tag, BorTag::WILDCARD) && global_ctx.flags.wildcard {
+            self.verify_wildcard_consistency();
         }
 
         let source_idx =
@@ -1487,8 +1487,8 @@ impl Tree for EagerTree {
         visits_since_gc: &Cell<u32>,
     ) -> UBResult<()> {
         #[cfg(feature = "expensive-consistency-checks")]
-        if self.roots.len() > 1 {
-            self.verify_wildcard_consistency(global);
+        if self.roots.len() > 1 || matches!(tag, BorTag::WILDCARD) && global_ctx.flags.wildcard {
+            self.verify_wildcard_consistency();
         }
 
         let source_idx = self.tag_mapping.get(&tag).unwrap();

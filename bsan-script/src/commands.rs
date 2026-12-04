@@ -289,9 +289,13 @@ fn run_tests(env: &mut BsanEnv, config: TestConfig<'_>) -> Result<(), anyhow::Er
         let cargo_bsan = env.build_artifact(CargoBsan, args)?;
 
         // We want release mode to ensure a reasonable level of performance, but
-        // we also want debug assertions enabled, too.
+        // we also want debug assertions enabled, too. We also enable consistency
+        // checks for the wildcard tracking data structure.
         let rust_runtime = env.with_flags("RUSTFLAGS", &["-Cdebug-assertions=on"], |env| {
-            env.build_artifact(BsanRt, args)
+            env.build_artifact(
+                BsanRt,
+                &["--features".to_string(), "expensive-consistency-checks".to_string()],
+            )
         })?;
         let llvm_runtime = env.build_artifact(LlvmRt, args)?;
 
