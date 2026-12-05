@@ -89,7 +89,10 @@ pub struct DiagnosticInfo {
     pub transition_range: Range<u64>,
     /// The range the access is happening to. Is `None` if this is the protector release access
     pub access_range: Option<AllocRange>,
+    /// The action that caused the access.
     pub access_cause: AccessCause,
+    /// Skip recording history altogether.
+    pub skip: bool,
 }
 impl DiagnosticInfo {
     /// Creates a history event.

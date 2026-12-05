@@ -32,9 +32,10 @@ pub enum ContinueTraversal {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum ChildrenVisitMode {
+pub enum VisitMode {
     VisitChildrenOfAccessed,
     SkipChildrenOfAccessed,
+    OnlyVisitDirectAncestors,
 }
 
 enum RecursionState {
@@ -92,7 +93,7 @@ where
         &mut self,
         this: &mut TreeVisitor<'_, T>,
         accessed_node: UniIndex,
-        visit_children: ChildrenVisitMode,
+        visit_children: VisitMode,
     ) -> Result<UniIndex, Err> {
         // We want to visit the accessed node's children first.
         // However, we will below walk up our parents and push their children (our cousins)
@@ -104,7 +105,7 @@ where
         // of `accessesed_node`.
         {
             self.propagate_at(this, accessed_node, AccessRelatedness::LocalAccess)?;
-            if matches!(visit_children, ChildrenVisitMode::VisitChildrenOfAccessed) {
+            if matches!(visit_children, VisitMode::VisitChildrenOfAccessed) {
                 let accessed_node = this.nodes.get(accessed_node).unwrap();
                 // We `rev()` here because we reverse the entire stack later.
                 for &child in accessed_node.children.iter().rev() {
@@ -122,18 +123,22 @@ where
         let mut last_node = accessed_node;
         while let Some(current) = this.nodes.get(last_node).unwrap().parent {
             self.propagate_at(this, current, AccessRelatedness::LocalAccess)?;
-            let node = this.nodes.get(current).unwrap();
-            // We `rev()` here because we reverse the entire stack later.
-            for &child in node.children.iter().rev() {
-                if last_node == child {
-                    continue;
+
+            if !matches!(visit_children, VisitMode::OnlyVisitDirectAncestors) {
+                let node: &Node = this.nodes.get(current).unwrap();
+                // We `rev()` here because we reverse the entire stack later.
+                for &child in node.children.iter().rev() {
+                    if last_node == child {
+                        continue;
+                    }
+                    self.stack.push((
+                        child,
+                        AccessRelatedness::ForeignAccess,
+                        RecursionState::BeforeChildren,
+                    ));
                 }
-                self.stack.push((
-                    child,
-                    AccessRelatedness::ForeignAccess,
-                    RecursionState::BeforeChildren,
-                ));
             }
+
             last_node = current;
         }
         // Reverse the stack, as discussed above.
@@ -235,7 +240,7 @@ impl<'tree, T> TreeVisitor<'tree, T> {
         let root = stack.go_upwards_from_accessed(
             &mut self,
             start_idx,
-            ChildrenVisitMode::VisitChildrenOfAccessed,
+            VisitMode::VisitChildrenOfAccessed,
         )?;
         // Now visit all the foreign nodes we remembered earlier.
         // For this we go bottom-up, but also allow f_continue to skip entire
@@ -260,12 +265,29 @@ impl<'tree, T> TreeVisitor<'tree, T> {
         let root = stack.go_upwards_from_accessed(
             &mut self,
             start_idx,
-            ChildrenVisitMode::SkipChildrenOfAccessed,
+            VisitMode::SkipChildrenOfAccessed,
         )?;
         // Now visit all the foreign nodes we remembered earlier.
         // For this we go bottom-up, but also allow f_continue to skip entire
         // subtrees from being visited if it would be a NOP.
         stack.finish_foreign_accesses(&mut self)?;
+        Ok(root)
+    }
+
+    pub fn traverse_direct_ancestors<Err>(
+        mut self,
+        start_idx: UniIndex,
+        f_continue: impl Fn(&NodeAppArgs<'_, T>) -> ContinueTraversal,
+        f_propagate: impl FnMut(NodeAppArgs<'_, T>) -> Result<(), Err>,
+    ) -> Result<UniIndex, Err> {
+        let mut stack = TreeVisitorStack::new(f_continue, f_propagate);
+        // Visits only the accessed node itself and all its parents, i.e. all nodes
+        // undergoing a child access. Skips children and cousins.
+        let root = stack.go_upwards_from_accessed(
+            &mut self,
+            start_idx,
+            VisitMode::OnlyVisitDirectAncestors,
+        )?;
         Ok(root)
     }
 
