@@ -647,9 +647,9 @@ impl LlvmPass {
 impl Buildable for LlvmPass {
     fn artifact(&self, _env: &BsanEnv) -> String {
         #[cfg(target_os = "macos")]
-        let artifact = "bsan-plugin.dylib";
+        let artifact = "libbsan_plugin.dylib";
         #[cfg(target_os = "linux")]
-        let artifact = "bsan-plugin.so";
+        let artifact = "libbsan_plugin.so";
         artifact.into()
     }
 
