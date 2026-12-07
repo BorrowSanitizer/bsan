@@ -108,6 +108,7 @@ impl Command {
             // We want to ensure that all formatting steps are completed for every component
             // before we try running more expensive checks, like unit and integration tests.
             Self::fmt(env, true)?;
+            LlvmPass::tidy(env)?;
             components.iter().try_for_each(|c| c.clippy(env, args))?;
             components.iter().try_for_each(|c| c.test(env, args))?;
             Self::ui(env, false, false, allow_unsafe_deps, true, &[])
@@ -136,7 +137,6 @@ impl Command {
     fn inst(env: &mut BsanEnv, file: String, debug: bool, args: &[String]) -> Result<()> {
         env.in_mode(Mode::Release, |env| {
             let plugin = env.build_artifact(LlvmPass, &[])?;
-
             let rust_runtime = if debug {
                 env.build_artifact(BsanRt, &["--features".to_string(), "debug".to_string()])?
             } else {
@@ -484,16 +484,17 @@ impl LlvmRt {
         // We could do better to ensure that our runtime becomes a no-op prior to full initialization, but
         // that would not be sufficient to fix this bug, because we insert shadow memory accesses directly
         // into the instrumented binary, which will likely segfault in this case.
-        let extra_cxxflags: &[&str] = if env.toolchain_config.meta.host.starts_with("aarch64") {
-            &["-mno-outline-atomics"]
-        } else {
-            &[]
-        };
+        // compiler-rt's CMake doesn't invoke `llvm-config`, so we pass its flags in directly.
+        let llvm_cxxflags = env.llvm_cxxflags()?;
+        let mut extra_cxxflags = vec![llvm_cxxflags.as_str()];
+        if env.toolchain_config.meta.host.starts_with("aarch64") {
+            extra_cxxflags.push("-mno-outline-atomics");
+        }
         let mut cfg = env.llvm_cmake(
             &src_dir,
             &output_dir,
             &[crt_include, sanitizer_common],
-            extra_cxxflags,
+            &extra_cxxflags,
         )?;
 
         cfg.define("LLVM_MAIN_SRC_DIR", &env.toolchain_config.llvm_dir);
@@ -618,13 +619,14 @@ impl LlvmPass {
         let source_dir = path!(env.root_dir / "llvm-pass");
         let output_dir = path!(env.artifact_dir() / "llvm-pass");
         let mut cfg = env.llvm_cmake(&source_dir, &output_dir, &[], &[])?;
+        // The pass's CMakeLists.txt invokes `llvm-config --cxxflags` itself.
+        cfg.define("LLVM_CONFIG", env.sysroot_binary("llvm-config"));
         cfg.define("BSAN_CLANG_FORMAT", env.sysroot_binary("clang-format"));
         Ok(cfg)
     }
 
     fn fmt(env: &mut BsanEnv, check: bool) -> Result<()> {
         let mut cfg = LlvmPass::cmake(env)?;
-        cfg.define("BSAN_CLANG_FORMAT", env.sysroot_binary("clang-format"));
         if check {
             cfg.build_target("clang-format-check");
         } else {
@@ -633,14 +635,21 @@ impl LlvmPass {
         cfg.build();
         Ok(())
     }
+
+    fn tidy(env: &mut BsanEnv) -> Result<()> {
+        let mut cfg = LlvmPass::cmake(env)?;
+        cfg.build_target("clang-tidy");
+        cfg.build();
+        Ok(())
+    }
 }
 
 impl Buildable for LlvmPass {
     fn artifact(&self, _env: &BsanEnv) -> String {
         #[cfg(target_os = "macos")]
-        let artifact = "libbsan_plugin.dylib";
+        let artifact = "bsan-plugin.dylib";
         #[cfg(target_os = "linux")]
-        let artifact = "libbsan_plugin.so";
+        let artifact = "bsan-plugin.so";
         artifact.into()
     }
 

@@ -397,17 +397,13 @@ impl BsanEnv {
         include_dirs: &[PathBuf],
         extra_cxxflags: &[&str],
     ) -> Result<cmake::Config> {
-        let llvm_config = self.sysroot_binary("llvm-config");
-        let cxxflags = cmd!(self.sh, "{llvm_config}").arg("--cxxflags").output()?.stdout;
-        let cxxflags: String = String::from_utf8(cxxflags)?;
-
         let includes = include_dirs
             .iter()
             .map(|dir| format!("-I{}", dir.display()))
             .collect::<Vec<_>>()
             .join(" ");
 
-        let cxxflags = format!("{} {} {}", includes, cxxflags.trim(), extra_cxxflags.join(" "));
+        let cxxflags = format!("{} {}", includes, extra_cxxflags.join(" "));
         let mut cfg = cmake::Config::new(path);
         cfg.profile(self.mode.profile());
         cfg.target(&self.toolchain_config.meta.host);
@@ -415,8 +411,16 @@ impl BsanEnv {
         cfg.out_dir(out_dir);
         cfg.generator("Ninja");
         cfg.define("CMAKE_CXX_FLAGS", cxxflags.trim());
+        cfg.define("LLVM_CONFIG_PATH", self.sysroot_binary("llvm-config"));
 
         Ok(cfg)
+    }
+
+    /// The output of `llvm-config --cxxflags` from our toolchain's sysroot.
+    pub fn llvm_cxxflags(&self) -> Result<String> {
+        let llvm_config = self.sysroot_binary("llvm-config");
+        let cxxflags = cmd!(self.sh, "{llvm_config}").arg("--cxxflags").output()?.stdout;
+        Ok(String::from_utf8(cxxflags)?.trim().to_string())
     }
 
     pub fn install(

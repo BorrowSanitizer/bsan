@@ -1,13 +1,21 @@
 cmake_minimum_required(VERSION 3.20)
 project(bsan)
 
+if(NOT LLVM_CONFIG_PATH)
+  message(FATAL_ERROR "LLVM_CONFIG_PATH must be set`")
+endif()
+
 execute_process(
-    COMMAND ${LLVM_CONFIG} --cxxflags
+    COMMAND ${LLVM_CONFIG_PATH} --cxxflags
     OUTPUT_VARIABLE LLVM_CXXFLAGS
+    RESULT_VARIABLE LLVM_CONFIG_RESULT
+    ERROR_VARIABLE LLVM_CONFIG_ERROR
     OUTPUT_STRIP_TRAILING_WHITESPACE
 )
-
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${LLVM_CXXFLAGS}")
+if(NOT LLVM_CONFIG_RESULT EQUAL 0)
+  message(FATAL_ERROR "`${LLVM_CONFIG} --cxxflags` failed (${LLVM_CONFIG_RESULT}): ${LLVM_CONFIG_ERROR}")
+endif()
+separate_arguments(LLVM_CXXFLAGS UNIX_COMMAND "${LLVM_CXXFLAGS}")
 
 set(BSAN_SOURCES
   BorrowSanitizer.cpp
@@ -22,17 +30,36 @@ set(BSAN_HEADERS
   Retag.h
 )
 
-set(CMAKE_CXX_CLANG_TIDY clang-tidy;-warnings-as-errors=*)
+set(BSAN_SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR})
+list(TRANSFORM BSAN_SOURCES PREPEND "${BSAN_SOURCE_DIR}/")
+list(TRANSFORM BSAN_HEADERS PREPEND "${BSAN_SOURCE_DIR}/")
 
-add_custom_target(clang-format
-  COMMAND ${BSAN_CLANG_FORMAT} ${BSAN_SOURCES} ${BSAN_HEADERS} -i --style=file
-  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-)
-
-add_custom_target(clang-format-check
-  COMMAND ${BSAN_CLANG_FORMAT} ${BSAN_SOURCES} ${BSAN_HEADERS} --dry-run --Werror --style=file
-  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_library(bsan_plugin SHARED ${BSAN_SOURCES} ${BSAN_HEADERS})
-add_dependencies(bsan_plugin clang-format)
+
+target_include_directories(bsan_plugin PRIVATE ${BSAN_SOURCE_DIR})
+target_compile_options(bsan_plugin PRIVATE ${LLVM_CXXFLAGS})
+
+find_program(BSAN_CLANG_FORMAT NAMES clang-format)
+if(BSAN_CLANG_FORMAT)
+  add_custom_target(clang-format
+    COMMAND ${BSAN_CLANG_FORMAT} -i --style=file ${BSAN_SOURCES} ${BSAN_HEADERS}
+    WORKING_DIRECTORY ${BSAN_SOURCE_DIR}
+    VERBATIM
+  )
+  add_custom_target(clang-format-check
+    COMMAND ${BSAN_CLANG_FORMAT} --dry-run --Werror --style=file ${BSAN_SOURCES} ${BSAN_HEADERS}
+    WORKING_DIRECTORY ${BSAN_SOURCE_DIR}
+    VERBATIM
+  )
+endif()
+
+find_program(BSAN_CLANG_TIDY NAMES clang-tidy)
+if(BSAN_CLANG_TIDY)
+  add_custom_target(clang-tidy
+    COMMAND ${BSAN_CLANG_TIDY} -p ${CMAKE_BINARY_DIR} --quiet --warnings-as-errors=* ${BSAN_SOURCES}
+    WORKING_DIRECTORY ${BSAN_SOURCE_DIR}
+    VERBATIM
+  )
+endif()

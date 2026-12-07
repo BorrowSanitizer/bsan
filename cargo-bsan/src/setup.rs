@@ -73,7 +73,7 @@ impl Dependencies {
             ensure_library_var("BSAN_PLUGIN", host_sysroot, &format!("{LLVM_PLUGIN}.so"))
         else {
             show_error!(
-                "failed to locate the BorrowSanitizer LLVM plugin (libbsan_plugin.so) within the host sysroot: {}",
+                "failed to locate the BorrowSanitizer LLVM plugin (bsan-plugin.so) within the host sysroot: {}",
                 host_sysroot.display()
             );
         };
