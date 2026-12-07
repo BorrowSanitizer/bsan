@@ -1,9 +1,20 @@
 // Ported from Miri (commit:072a9fa)
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::marker::PhantomData;
+use core::mem;
 
 use super::data_structures::{UniIndex, UniValMap};
 use super::tree::{AccessRelatedness, Node};
+
+type VisitItem = (UniIndex, AccessRelatedness, RecursionState);
+
+/// Each [`TreeVisitor`] instance will take the contents
+/// of this variable instead of creating a new vector, and will
+/// replace it when it is dropped. This prevents repeated accesess
+/// against large trees from constantly allocation and freeing memory.
+#[thread_local]
+static VISIT_STACK: Cell<Option<Vec<VisitItem>>> = Cell::new(None);
 
 /// Data given to the transition function
 pub struct NodeAppArgs<'visit, T> {
@@ -60,7 +71,7 @@ struct TreeVisitorStack<NodeContinue, NodeApp, T> {
     /// The last element indicates this.
     /// This is just an artifact of how you hand-roll recursion,
     /// it does not have a deeper meaning otherwise.
-    stack: Vec<(UniIndex, AccessRelatedness, RecursionState)>,
+    stack: Vec<VisitItem>,
     phantom: PhantomData<T>,
 }
 
@@ -183,7 +194,14 @@ where
     }
 
     fn new(f_continue: NodeContinue, f_propagate: NodeApp) -> Self {
-        Self { f_continue, f_propagate, stack: Vec::new(), phantom: PhantomData }
+        let stack = VISIT_STACK.take().unwrap_or_default();
+        Self { f_continue, f_propagate, stack, phantom: PhantomData }
+    }
+}
+
+impl<NodeContinue, NodeApp, T> Drop for TreeVisitorStack<NodeContinue, NodeApp, T> {
+    fn drop(&mut self) {
+        VISIT_STACK.replace(Some(mem::take(&mut self.stack)));
     }
 }
 
