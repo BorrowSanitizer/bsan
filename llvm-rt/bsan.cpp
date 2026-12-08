@@ -589,20 +589,19 @@ SANITIZER_WEAK_ATTRIBUTE
 bool __bsan_retag_impl(void *object_addr, uptr access_size, u8 flags,
                        const uptr im_data[2], uptr im_len,
                        const uptr pin_data[2], uptr pin_len, BorTag bor_tag,
-                       Block *alloc_info, void *dest, Span pc, bool checked);
+                       Block *alloc_info, void *dest, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_retag(void *object_addr, uptr access_size, u8 flags,
                   const uptr im_data[2], uptr im_len, const uptr pin_data[2],
-                  uptr pin_len, BorTag bor_tag, Block *alloc_info, void *dest,
-                  bool checked) {
+                  uptr pin_len, BorTag bor_tag, Block *alloc_info, void *dest) {
   if (__bsan_retag_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
     Provenance prov;
-    bool had_error = __bsan_retag_impl(object_addr, access_size, flags, im_data,
-                                       im_len, pin_data, pin_len, bor_tag,
-                                       alloc_info, &prov, span, checked);
+    bool had_error =
+        __bsan_retag_impl(object_addr, access_size, flags, im_data, im_len,
+                          pin_data, pin_len, bor_tag, alloc_info, &prov, span);
     HANDLE_ERROR(had_error);
     *(Provenance *)(dest) = prov;
     // We can only acquire provenance *after* we have rooted it to the
@@ -615,32 +614,32 @@ void __bsan_retag(void *object_addr, uptr access_size, u8 flags,
 
 SANITIZER_WEAK_ATTRIBUTE
 bool __bsan_read_impl(void *ptr, uptr access_size, BorTag bor_tag,
-                      Block *alloc_info, Span pc, bool checked);
+                      Block *alloc_info, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_read(void *ptr, uptr access_size, BorTag bor_tag, Block *alloc_info,
-                 bool checked) {
+void __bsan_read(void *ptr, uptr access_size, BorTag bor_tag,
+                 Block *alloc_info) {
   if (__bsan_read_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
     bool had_error =
-        __bsan_read_impl(ptr, access_size, bor_tag, alloc_info, span, checked);
+        __bsan_read_impl(ptr, access_size, bor_tag, alloc_info, span);
     HANDLE_ERROR(had_error);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
 bool __bsan_write_impl(void *ptr, uptr access_size, BorTag bor_tag,
-                       Block *alloc_info, Span pc, bool checked);
+                       Block *alloc_info, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_write(void *ptr, uptr access_size, BorTag bor_tag,
-                  Block *alloc_info, bool checked) {
+                  Block *alloc_info) {
   if (__bsan_write_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
     bool had_error =
-        __bsan_write_impl(ptr, access_size, bor_tag, alloc_info, span, checked);
+        __bsan_write_impl(ptr, access_size, bor_tag, alloc_info, span);
     HANDLE_ERROR(had_error);
   }
 }
@@ -714,8 +713,7 @@ Block *__bsan_reserve_stack_slot() {
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE SANITIZER_WEAK_ATTRIBUTE bool
-__bsan_dealloc(void *ptr, BorTag bor_tag, Block *alloc_info, Span pc,
-               bool checked) {
+__bsan_dealloc(void *ptr, BorTag bor_tag, Block *alloc_info, Span pc) {
   return false;
 }
 

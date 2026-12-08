@@ -49,16 +49,15 @@ SANITIZER_INTERFACE_ATTRIBUTE
 uptr __bsan_read_file(const char *path, char **file_buf, uptr *file_buf_len);
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_dealloc(void *ptr, BorTag bor_tag, Block *alloc_info, Span pc,
-                    bool checked);
+bool __bsan_dealloc(void *ptr, BorTag bor_tag, Block *alloc_info, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_read(void *ptr, uptr access_size, BorTag bor_tag, Block *alloc_info,
-                 bool checked);
+void __bsan_read(void *ptr, uptr access_size, BorTag bor_tag,
+                 Block *alloc_info);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_write(void *ptr, uptr access_size, BorTag bor_tag,
-                  Block *alloc_info, bool checked);
+                  Block *alloc_info);
 
 // Requests a garbage collection. Any thread may call this.
 SANITIZER_INTERFACE_ATTRIBUTE
