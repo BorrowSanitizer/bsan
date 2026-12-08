@@ -247,12 +247,11 @@ unsafe extern "C" fn __bsan_retag_impl(
     im_len: usize,
     pin_data: Option<NonNull<[Size; 2]>>,
     pin_len: usize,
-    bor_tag: BorTag,
-    alloc_info: *mut AllocInfo,
+    prov: Provenance,
     dest: NonNull<Provenance>,
     pc: Span,
 ) -> bool {
-    debug_bsan!("retag", ptr, bor_tag, alloc_info);
+    debug_bsan!("retag", ptr, prov);
     // The global context must be initialized.
     let ctx = unsafe { global_ctx() };
     let opt_slice = |opt_ptr: Option<NonNull<[Size; 2]>>, len| -> Option<_> {
@@ -266,9 +265,7 @@ unsafe extern "C" fn __bsan_retag_impl(
         pin_layout: opt_slice(pin_data, pin_len),
     };
 
-    let prov = Provenance { bor_tag, alloc_info };
     let range = AllocRange::for_access(ptr, size);
-
     prov.range(range)
         .retag(ctx, retag_info, pc)
         .map(|new_prov| unsafe { dest.write(new_prov) })
@@ -278,9 +275,8 @@ unsafe extern "C" fn __bsan_retag_impl(
 /// Removes a protector for the permission specified by the provenance value.
 /// This will never trigger undefined behavior.
 #[unsafe(no_mangle)]
-extern "C" fn __bsan_protector_end_impl(bor_tag: BorTag, alloc_info: *mut AllocInfo, pc: Span) {
+extern "C" fn __bsan_protector_end_impl(prov: Provenance, pc: Span) {
     let ctx = unsafe { global_ctx() };
-    let prov = Provenance { bor_tag, alloc_info };
     prov.protector_end(ctx, pc);
 }
 
@@ -290,13 +286,11 @@ extern "C" fn __bsan_protector_end_impl(bor_tag: BorTag, alloc_info: *mut AllocI
 unsafe extern "C" fn __bsan_read_impl(
     ptr: *mut c_void,
     size: Size,
-    bor_tag: BorTag,
-    alloc_info: *mut AllocInfo,
+    prov: Provenance,
     pc: Span,
 ) -> bool {
-    debug_bsan!("read", ptr, bor_tag, alloc_info);
+    debug_bsan!("read", ptr, prov);
     let ctx = unsafe { global_ctx() };
-    let prov = Provenance { bor_tag, alloc_info };
     let range = AllocRange::for_access(ptr, size);
     prov.range(range).access(ctx, AccessKind::Read, pc).report(pc)
 }
@@ -307,63 +301,51 @@ unsafe extern "C" fn __bsan_read_impl(
 unsafe extern "C" fn __bsan_write_impl(
     ptr: *mut c_void,
     size: Size,
-    bor_tag: BorTag,
-    alloc_info: *mut AllocInfo,
+    prov: Provenance,
     pc: Span,
 ) -> bool {
-    debug_bsan!("write", ptr, bor_tag, alloc_info);
+    debug_bsan!("write", ptr, prov);
     let ctx = unsafe { global_ctx() };
-    let prov = Provenance { bor_tag, alloc_info };
     let range = AllocRange::for_access(ptr, size);
     prov.range(range).access(ctx, AccessKind::Write, pc).report(pc)
 }
 
-// Initializes a new metadata object for an allocation of the given size and base address.
+/// Initializes a new metadata object for an allocation of the given size and base address.
+/// The metadata is written to the (uninitialized) block of the given provenance, and its
+/// borrow tag becomes the root of the allocation's tree.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn __bsan_alloc_impl(
-    ptr: *mut c_void,
-    size: Size,
-    bor_tag: BorTag,
-    dest: NonNull<AllocInfo>,
-    pc: Span,
-) {
+unsafe extern "C" fn __bsan_alloc_impl(ptr: *mut c_void, size: Size, prov: Provenance, pc: Span) {
     let ctx = unsafe { global_ctx() };
     let range = AllocRange::for_access(ptr, size);
     ctx.removing_exposed_provenance(range, false, || {
         unsafe {
-            dest.write(AllocInfo::new(range, bor_tag, pc));
+            prov.alloc_info.write(AllocInfo::new(range, prov.bor_tag, pc));
         }
-        debug_bsan!("alloc", ptr, bor_tag, dest.as_ptr());
+        debug_bsan!("alloc", ptr, prov);
     })
 }
 
 /// Applies the effects of a deallocation for the given base address and provenance.
 /// Returns `true` if the access was undefined behavior.
 #[unsafe(no_mangle)]
-extern "C" fn __bsan_dealloc(
-    ptr: *mut c_void,
-    bor_tag: BorTag,
-    alloc_info: *mut AllocInfo,
-    pc: Span,
-) -> bool {
-    debug_bsan!("dealloc", ptr, bor_tag, alloc_info);
+extern "C" fn __bsan_dealloc(ptr: *mut c_void, prov: Provenance, pc: Span) -> bool {
+    debug_bsan!("dealloc", ptr, prov);
     let ctx = unsafe { global_ctx() };
-    let prov: Provenance = Provenance { bor_tag, alloc_info };
     prov.dealloc_heap(ctx, Size::from_bytes(ptr.addr()), pc).report(pc)
 }
 
 /// Increments the reference count associated with a provenance value,
 /// returning `true` if the count transitioned from zero to one.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn __bsan_rc_inc_impl(bor_tag: BorTag, alloc_info: *mut AllocInfo) -> bool {
-    Provenance { bor_tag, alloc_info }.increment()
+unsafe extern "C" fn __bsan_rc_inc_impl(prov: Provenance) -> bool {
+    prov.increment()
 }
 
 /// Decrements the reference count associated with the given provenance value,
 /// returning `true` if the count reached zero.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn __bsan_rc_dec_impl(bor_tag: BorTag, alloc_info: *mut AllocInfo) -> bool {
-    Provenance { bor_tag, alloc_info }.decrement()
+unsafe extern "C" fn __bsan_rc_dec_impl(prov: Provenance) -> bool {
+    prov.decrement()
 }
 
 /// Initializes stack allocation metadata in-place, invalidating the
@@ -372,15 +354,15 @@ unsafe extern "C" fn __bsan_rc_dec_impl(bor_tag: BorTag, alloc_info: *mut AllocI
 unsafe extern "C" fn __bsan_alloc_stack_impl(
     ptr: *mut c_void,
     size: Size,
-    bor_tag: BorTag,
-    alloc_info: AllocInfoPtr,
+    prov: Provenance,
     pc: Span,
 ) {
-    debug_bsan!("alloc_stack", base_addr, bor_tag, alloc_info.as_ptr());
+    debug_bsan!("alloc_stack", ptr, prov);
     let global_ctx = unsafe { global_ctx() };
+    let alloc_info: AllocInfoPtr = unsafe { NonNull::new_unchecked(prov.alloc_info) }.into();
     let range = AllocRange::for_access(ptr, size);
     let old_tree = global_ctx.removing_exposed_provenance(range, false, || {
-        alloc_info.state().reinit(bor_tag, range, pc)
+        alloc_info.state().reinit(prov.bor_tag, range, pc)
     });
     drop(old_tree);
 }
@@ -389,14 +371,9 @@ unsafe extern "C" fn __bsan_alloc_stack_impl(
 /// Used exclusively for stack allocations. If the allocation has already been
 /// deallocated then this is a no-op, following LLVM's lifetime.start semantics.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn __bsan_dealloc_stack_impl(
-    bor_tag: BorTag,
-    alloc_info: *mut AllocInfo,
-    span: Span,
-) {
-    debug_bsan!("dealloc_stack", core::ptr::null::<c_void>(), bor_tag, alloc_info);
+unsafe extern "C" fn __bsan_dealloc_stack_impl(prov: Provenance, span: Span) {
+    debug_bsan!("dealloc_stack", core::ptr::null::<c_void>(), prov);
     let ctx = unsafe { global_ctx() };
-    let prov: Provenance = Provenance { bor_tag, alloc_info };
     prov.dealloc_stack(ctx, span);
 }
 
@@ -404,9 +381,8 @@ unsafe extern "C" fn __bsan_dealloc_stack_impl(
 /// pointer-to-integer cast), so that it can later be recovered when an
 /// integer is cast back to a pointer with wildcard provenance.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn __bsan_expose_prov_impl(bor_tag: BorTag, alloc_info: *mut AllocInfo) {
+unsafe extern "C" fn __bsan_expose_prov_impl(prov: Provenance) {
     let ctx = unsafe { global_ctx() };
-    let prov = Provenance { bor_tag, alloc_info };
     prov.expose(ctx);
 }
 
@@ -469,38 +445,33 @@ unsafe extern "C" fn __bsan_eject(alloc_info: NonNull<AllocInfo>) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn __bsan_print(bor_tag: BorTag, alloc_info: *mut AllocInfo) {
-    let prov = Provenance { bor_tag, alloc_info };
+extern "C" fn __bsan_print(prov: Provenance) {
     crate::println!("{prov:?}");
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn __bsan_print_borrow_state(bor_tag: BorTag, alloc_info: *mut AllocInfo) {
+extern "C" fn __bsan_print_borrow_state(prov: Provenance) {
     let ctx = unsafe { global_ctx() };
-    let prov = Provenance { bor_tag, alloc_info };
     prov.debug_print_tree(ctx, false);
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn __bsan_tree_size(bor_tag: BorTag, alloc_info: *mut AllocInfo) {
+extern "C" fn __bsan_tree_size(prov: Provenance) {
     let ctx = unsafe { global_ctx() };
-    let prov = Provenance { bor_tag, alloc_info };
     if let Some(size) = prov.debug_tree_size(ctx) {
         crate::println!("Tree size: {size}");
     }
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn __bsan_snapshot(bor_tag: BorTag, alloc_info: *mut AllocInfo) {
+extern "C" fn __bsan_snapshot(prov: Provenance) {
     let ctx = unsafe { global_ctx() };
-    let prov = Provenance { bor_tag, alloc_info };
     prov.debug_take_snapshot(ctx);
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn __bsan_print_diff(bor_tag: BorTag, alloc_info: *mut AllocInfo) {
+extern "C" fn __bsan_print_diff(prov: Provenance) {
     let ctx = unsafe { global_ctx() };
-    let prov = Provenance { bor_tag, alloc_info };
     prov.debug_print_diff(ctx);
 }
 

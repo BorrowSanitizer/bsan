@@ -1,0 +1,4 @@
+# Taken from ASAN.
+BasedOnStyle: Google
+AllowShortIfStatementsOnASingleLine: false
+IndentPPDirectives: AfterHash

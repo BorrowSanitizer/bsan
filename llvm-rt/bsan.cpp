@@ -37,7 +37,7 @@ using namespace __sanitizer;
 // this symbol manually by passing a flag to the linker.
 #if SANITIZER_LINUX
 extern "C" void __bsan_rust_runtime_anchor(void);
-USED static void (*const bsan_rust_runtime_anchor)(void) =
+USED static void (*const kBsanRustRuntimeAnchor)(void) =
     &__bsan_rust_runtime_anchor;
 #endif
 
@@ -63,7 +63,7 @@ atomic_uint32_t __bsan_gc_trigger{0};
 // dedicated "trusted" marker, indicating that we can unconditionally
 // trust that our caller was instrumented, even if we do not have
 // access to its function pointer.
-static void *kTrustedMarker = (void *)1;
+static constexpr uptr kTrustedMarker = 1;
 
 // The number of variadic arguments that a function
 // expects to receive.
@@ -90,23 +90,9 @@ alignas(kMinProvAlignment) SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL u8
 alignas(kMinProvAlignment) SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL u8
     __bsan_param_info_tls[kTLSSizeBytes];
 
-// Pointer to the start of the current frame within the shadow
-// stack, which stores the provenance of pointers that are on
-// the stack or in registers. The shadow stack is always a fully
-// initialized and contiguous from the top of the stack to the
-// current value of the stack pointer.
+// A counter used to create globally-unique borrow tags.
 SANITIZER_INTERFACE_ATTRIBUTE
-THREADLOCAL Provenance *__bsan_shadow_stack = nullptr;
-
-// A counter used to create globally-unique "borrow tags"
-// associated with permissions in the tree for an allocation.
-// Tags are handed out in multiples of `kBorTagStride`, and the first
-// three multiples are reserved:
-// - kOmnivalidTag: an omnivalid tag
-// - kInvalidTag: an invalid tag
-// - kWildcardTag: a wildcard tag
-SANITIZER_INTERFACE_ATTRIBUTE
-atomic_uintptr_t __bsan_bor_tag_ctr{kFirstConcreteTag};
+atomic_uintptr_t __bsan_bor_tag_ctr{__bsan::kFirstConcreteTag};
 
 // Accumulates the number of tree-node visits performed by the Rust runtime
 // on this thread since the last garbage collection.
@@ -116,6 +102,14 @@ THREADLOCAL uptr __bsan_visits_since_gc = 0;
 // Path substrings that identify a file as belonging to a dependency/toolchain
 static const char *const kLibraryPathMarkers[] = {".cargo/", ".rustup/",
                                                   "cargo/", "rustup/"};
+
+// Pointer to the start of the current frame within the shadow
+// stack, which stores the provenance of pointers that are on
+// the stack or in registers. The shadow stack is always a fully
+// initialized and contiguous from the top of the stack to the
+// current value of the stack pointer.
+SANITIZER_INTERFACE_ATTRIBUTE
+THREADLOCAL Provenance *__bsan_shadow_stack = nullptr;
 
 namespace __bsan {
 BlockAllocator block_allocator(LINKER_INITIALIZED, "blocks");
@@ -131,37 +125,35 @@ bool BsanInited() {
   return atomic_load(&bsan_inited, memory_order_acquire) == 1;
 }
 
-bool getGCTrigger(memory_order order) {
+bool GetGCTrigger(memory_order order) {
   return atomic_load(&__bsan_gc_trigger, order) != 0;
 }
 
-void setGCTrigger(bool state, memory_order order) {
+void SetGCTrigger(bool state, memory_order order) {
   atomic_store(&__bsan_gc_trigger, state, order);
 }
 
 extern "C" SANITIZER_WEAK_ATTRIBUTE void
-__bsan_alloc_impl(void *base_addr, uptr size, BorTag bor_tag, Block *block,
-                  Span pc);
+__bsan_alloc_impl(void *base_addr, uptr size, Provenance prov, Span pc);
 
 Provenance BsanAllocateMeta(void *ptr, uptr size, uptr span) {
   if (LIKELY(__bsan_alloc_impl)) {
     BorTag tag = atomic_fetch_add(&__bsan_bor_tag_ctr, kBorTagStride,
                                   memory_order_relaxed);
-    Block *block = BLOCK_PTR(CurrentThread()->AllocBlock());
-    __bsan_alloc_impl(ptr, size, tag, block, span);
-    Provenance prov = {tag, block};
+    BlockIndex block = CurrentThread()->AllocBlock();
+    auto prov = Provenance(tag, block);
+    __bsan_alloc_impl(ptr, size, prov, span);
     return prov;
-  } else {
-    return OMNIVALID;
   }
+  return Provenance::omnivalid();
 }
 
 void AcquireProvenance(Provenance prov) {
   BsanThread *thread = CurrentThread();
   if (LIKELY(thread != nullptr)) {
-    thread->acquireProvenance(prov);
+    thread->AcquireProvenance(prov);
   } else {
-    global_ctx()->acquireProvenance(prov);
+    GlobalCtx()->AcquireProvenance(prov);
   }
 }
 
@@ -180,7 +172,7 @@ static void MaybeRequestGC() {
   // thread is already collecting or has just finished, and only a collection
   // that succeeds resets our counter.
   __bsan_visits_since_gc = 0;
-  global_ctx()->requestGC();
+  GlobalCtx()->RequestGc();
 }
 
 // Returns the desired length for the current stack trace.
@@ -197,14 +189,14 @@ Provenance GetParamSlot(uptr idx) {
   DCHECK_LT(idx, kTLSSizeBytes / kMinProvAlignment);
   BorTag tag = reinterpret_cast<BorTag *>(__bsan_param_tag_tls)[idx];
   Block *block = reinterpret_cast<Block **>(__bsan_param_info_tls)[idx];
-  return {tag, block};
+  return Provenance(tag, block);
 }
 
 // Returns a pointer to the slot on the shadow stack at the given index.
 // The shadow stack grows downward, so we subtract by the given index
 // plus one to adjust the for the the zero-th slot.
 Provenance *GetRetValSlot(uptr idx) {
-  Provenance *slot = __bsan_shadow_stack - (idx + 1);
+  Provenance *slot = &__bsan_shadow_stack[-((sptr)(idx + 1))];
   __bsan_shadow_stack = slot;
   return slot;
 }
@@ -212,9 +204,11 @@ Provenance *GetRetValSlot(uptr idx) {
 // Clears the provenance from the given stack slot.
 void ClearParamSlot(uptr idx) {
   DCHECK_LT(idx, kTLSSizeBytes / kMinProvAlignment);
-  reinterpret_cast<BorTag *>(__bsan_param_tag_tls)[idx] = OMNIVALID.tag;
+  reinterpret_cast<BorTag *>(__bsan_param_tag_tls)[idx] = kOmnivalidTag;
 }
-void ClearRetValSlot(uptr Idx) { *GetRetValSlot(Idx) = OMNIVALID; }
+void ClearRetValSlot(uptr idx) {
+  *GetRetValSlot(idx) = Provenance::omnivalid();
+}
 
 // Prints a note suggesting users raise stacktrace_max_len when the trace was
 // truncated. The unwind in HANDLE_ERROR is bounded by GetStackTraceLen(), so a
@@ -305,8 +299,8 @@ bool CallerIsInstrumented(void *sym) {
   if (__bsan_shadow_stack == nullptr) {
     return false;
   }
-  bool matches = (__bsan_marker &&
-                  (__bsan_marker == kTrustedMarker || __bsan_marker == sym));
+  bool matches = (__bsan_marker && ((uptr)__bsan_marker == kTrustedMarker ||
+                                    __bsan_marker == sym));
   if (matches) {
     __bsan_marker = 0;
   } else {
@@ -326,7 +320,7 @@ static void BsanOnDeadlySignal(int signo, void *siginfo, void *context) {
 }
 
 extern "C" SANITIZER_WEAK_ATTRIBUTE void
-__bsan_internal_init(SharedSanitizerFlags *_flags) {}
+__bsan_internal_init(SharedSanitizerFlags *flags) {}
 
 static bool BsanInitInternal() {
   if (LIKELY(BsanInited()))
@@ -337,7 +331,7 @@ static bool BsanInitInternal() {
   AvoidCVE_2016_2143();
   SharedSanitizerFlags flags;
   InitializeFlags(flags);
-  new (global_ctx()) GlobalContext();
+  new (GlobalCtx()) GlobalContext();
 
   InitializePlatformEarly();
 
@@ -396,13 +390,14 @@ void __sanitizer::BufferedStackTrace::UnwindImpl(uptr pc, uptr bp,
   if (!t || !StackTrace::WillUseFastUnwind(request_fast)) {
     // Block reports from our interceptors during _Unwind_Backtrace.
     InterceptorBarrier barrier;
-    return Unwind(max_depth, pc, bp, context, t ? t->stackTop() : 0,
-                  t ? t->stackBottom() : 0, false);
+    return Unwind(max_depth, pc, bp, context, t ? t->stack_top() : 0,
+                  t ? t->stack_bottom() : 0, false);
   }
-  if (StackTrace::WillUseFastUnwind(request_fast))
-    Unwind(max_depth, pc, bp, nullptr, t->stackTop(), t->stackBottom(), true);
-  else
+  if (StackTrace::WillUseFastUnwind(request_fast)) {
+    Unwind(max_depth, pc, bp, nullptr, t->stack_top(), t->stack_bottom(), true);
+  } else {
     Unwind(max_depth, pc, 0, context, 0, 0, false);
+  }
 }
 
 using namespace __bsan;
@@ -422,7 +417,7 @@ void *__bsan_mark(void *callee) {
   void *prev_marker = __bsan_marker;
   __bsan_marker = callee;
   if (BsanThread *thread = CurrentThread()) {
-    thread->enterSafeMode();
+    thread->EnterSafeMode();
   }
   return prev_marker;
 }
@@ -464,7 +459,7 @@ SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_validate_retval(void *prev_marker, Provenance *frame, uptr len) {
   if (__bsan_marker) {
     for (uptr i = 0; i < len; ++i) {
-      frame[i] = OMNIVALID;
+      frame[i] = Provenance::omnivalid();
     }
   }
   __bsan_marker = prev_marker;
@@ -482,7 +477,7 @@ bool __bsan_enter_gc_unsafe() {
   BsanThread *thread = CurrentThread();
   if (UNLIKELY(!thread))
     return false;
-  return thread->enterUnsafeMode();
+  return thread->EnterUnsafeMode();
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE
@@ -510,7 +505,7 @@ void __bsan_exit_gc_unsafe(bool was_in_safe_mode_before) {
   BsanThread *thread = CurrentThread();
   if (UNLIKELY(!thread))
     return;
-  thread->enterSafeMode();
+  thread->EnterSafeMode();
 }
 
 // Symbolize a single PC into file:line:column, writing the file path into
@@ -588,8 +583,8 @@ void __bsan_free_buffer(char *buf, uptr size) {
 SANITIZER_WEAK_ATTRIBUTE
 bool __bsan_retag_impl(void *object_addr, uptr access_size, u8 flags,
                        const uptr im_data[2], uptr im_len,
-                       const uptr pin_data[2], uptr pin_len, BorTag bor_tag,
-                       Block *alloc_info, void *dest, Span pc);
+                       const uptr pin_data[2], uptr pin_len, Provenance prov,
+                       Provenance *dest, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_retag(void *object_addr, uptr access_size, u8 flags,
@@ -599,9 +594,9 @@ void __bsan_retag(void *object_addr, uptr access_size, u8 flags,
     GET_SPAN;
     InterceptorBarrier barrier;
     Provenance prov;
-    bool had_error =
-        __bsan_retag_impl(object_addr, access_size, flags, im_data, im_len,
-                          pin_data, pin_len, bor_tag, alloc_info, &prov, span);
+    bool had_error = __bsan_retag_impl(
+        object_addr, access_size, flags, im_data, im_len, pin_data, pin_len,
+        Provenance(bor_tag, alloc_info), &prov, span);
     HANDLE_ERROR(had_error);
     *(Provenance *)(dest) = prov;
     // We can only acquire provenance *after* we have rooted it to the
@@ -613,8 +608,7 @@ void __bsan_retag(void *object_addr, uptr access_size, u8 flags,
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_read_impl(void *ptr, uptr access_size, BorTag bor_tag,
-                      Block *alloc_info, Span pc);
+bool __bsan_read_impl(void *ptr, uptr access_size, Provenance prov, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_read(void *ptr, uptr access_size, BorTag bor_tag,
@@ -622,15 +616,14 @@ void __bsan_read(void *ptr, uptr access_size, BorTag bor_tag,
   if (__bsan_read_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
-    bool had_error =
-        __bsan_read_impl(ptr, access_size, bor_tag, alloc_info, span);
+    bool had_error = __bsan_read_impl(ptr, access_size,
+                                      Provenance(bor_tag, alloc_info), span);
     HANDLE_ERROR(had_error);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_write_impl(void *ptr, uptr access_size, BorTag bor_tag,
-                       Block *alloc_info, Span pc);
+bool __bsan_write_impl(void *ptr, uptr access_size, Provenance prov, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_write(void *ptr, uptr access_size, BorTag bor_tag,
@@ -638,48 +631,48 @@ void __bsan_write(void *ptr, uptr access_size, BorTag bor_tag,
   if (__bsan_write_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
-    bool had_error =
-        __bsan_write_impl(ptr, access_size, bor_tag, alloc_info, span);
+    bool had_error = __bsan_write_impl(ptr, access_size,
+                                       Provenance(bor_tag, alloc_info), span);
     HANDLE_ERROR(had_error);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_rc_inc_impl(BorTag Tag, Block *Info);
+bool __bsan_rc_inc_impl(Provenance prov);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_rc_inc(BorTag tag, Block *info, void *dest_shadow) {
-  // Tags read from shadow memory may carry a slot offset.
-  tag = STRIP_TAG_OFFSET(tag);
-  if (!CONCRETE(tag))
+  // Tags read from shadow memory may carry a slot offset,
+  tag = StripTagOffset(tag);
+  if (!IsConcrete(tag))
     return;
   uptr dest = SHADOW_TO_MEM(dest_shadow);
   if (!dest)
     return;
   BsanThread *t = CurrentThread();
-  bool is_thread = t && t->ownsAddress(dest);
+  bool is_thread = t && t->OwnsAddress(dest);
   if (is_thread) {
     return;
   }
   bool is_heap = IsHeapAddr(dest);
   if (is_heap) {
     if (ShadowedMetadata *meta = GetAllocMetaData((void *)dest))
-      meta->setContainsProvenance(true);
+      meta->SetContainsProvenance(true);
   }
   if (LIKELY(__bsan_rc_inc_impl)) {
     InterceptorBarrier barrier;
-    __bsan_rc_inc_impl(tag, info);
+    __bsan_rc_inc_impl(Provenance(tag, info));
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_rc_dec_impl(BorTag tag, Block *info);
+bool __bsan_rc_dec_impl(Provenance prov);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_rc_dec(BorTag tag, Block *info, void *dest_shadow) {
   // Tags read from shadow memory may carry a slot offset.
-  tag = STRIP_TAG_OFFSET(tag);
-  if (!CONCRETE(tag))
+  tag = StripTagOffset(tag);
+  if (!IsConcrete(tag))
     return;
   uptr dest = SHADOW_TO_MEM(dest_shadow);
   if (!dest)
@@ -688,8 +681,9 @@ void __bsan_rc_dec(BorTag tag, Block *info, void *dest_shadow) {
     return;
   if (LIKELY(__bsan_rc_dec_impl)) {
     InterceptorBarrier barrier;
-    if (__bsan_rc_dec_impl(tag, info)) {
-      AcquireProvenance({tag, info});
+    Provenance prov(tag, info);
+    if (__bsan_rc_dec_impl(prov)) {
+      AcquireProvenance(prov);
     }
   }
 }
@@ -707,19 +701,19 @@ void __bsan_shadow_clear_aligned(void *dest_shadow, void *dest_origin,
 
 SANITIZER_INTERFACE_ATTRIBUTE
 Block *__bsan_reserve_stack_slot() {
-  Block *block = BLOCK_PTR(CurrentThread()->AllocBlock());
+  Block *block = CurrentThread()->AllocBlock().block();
   internal_memset(block, 0, sizeof(atomic_uint64_t));
   return block;
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE SANITIZER_WEAK_ATTRIBUTE bool
-__bsan_dealloc(void *ptr, BorTag bor_tag, Block *alloc_info, Span pc) {
+__bsan_dealloc(void *ptr, Provenance prov, Span pc) {
   return false;
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_alloc_stack_impl(void *base_addr, uptr size, BorTag bor_tag,
-                             Block *alloc_info, Span pc);
+void __bsan_alloc_stack_impl(void *base_addr, uptr size, Provenance prov,
+                             Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_alloc_stack(void *base_addr, uptr size, BorTag bor_tag,
@@ -727,35 +721,36 @@ void __bsan_alloc_stack(void *base_addr, uptr size, BorTag bor_tag,
   if (__bsan_alloc_stack_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
-    __bsan_alloc_stack_impl(base_addr, size, bor_tag, alloc_info, span);
+    __bsan_alloc_stack_impl(base_addr, size, Provenance(bor_tag, alloc_info),
+                            span);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_dealloc_stack_impl(BorTag bor_tag, Block *alloc_info, Span pc);
+void __bsan_dealloc_stack_impl(Provenance prov, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_dealloc_stack(void *ptr, BorTag bor_tag, Block *alloc_info) {
   if (__bsan_dealloc_stack_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
-    __bsan_dealloc_stack_impl(bor_tag, alloc_info, span);
+    __bsan_dealloc_stack_impl(Provenance(bor_tag, alloc_info), span);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_expose_prov_impl(BorTag bor_tag, Block *alloc_info);
+void __bsan_expose_prov_impl(Provenance prov);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_expose_prov(BorTag bor_tag, Block *alloc_info) {
   if (__bsan_expose_prov_impl) {
     InterceptorBarrier barrier;
-    __bsan_expose_prov_impl(bor_tag, alloc_info);
+    __bsan_expose_prov_impl(Provenance(bor_tag, alloc_info));
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_protector_end_impl(BorTag bor_tag, Block *alloc_info, Span pc);
+void __bsan_protector_end_impl(Provenance prov, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_pop_frame(const Provenance *frame_start, uptr prot,
@@ -766,17 +761,16 @@ void __bsan_pop_frame(const Provenance *frame_start, uptr prot,
     for (uptr i = 0; i < prot + alloca_vec_size; i++) {
       const Provenance prov = frame_start[i];
       if (i < prot) {
-        __bsan_protector_end_impl(prov.tag, prov.block, span);
-      } else if (UNLIKELY(prov.tag == kInvalidTag)) {
+        __bsan_protector_end_impl(prov, span);
+      } else if (UNLIKELY(prov.tag() == kInvalidTag)) {
         // We eagerly allocate blocks for `allocas`, but we assign
         // them a dedicated invalid tag until their first lifetime.
         // If an alloca never reaches its first lifetime, then
         // its tag will still be invalid, so we can free it
         // immediately.
-        if (prov.block)
-          CurrentThread()->FreeBlock(BLOCK_IDX(prov.block));
+        CurrentThread()->FreeBlock(prov.idx());
       } else {
-        __bsan_dealloc_stack_impl(prov.tag, prov.block, span);
+        __bsan_dealloc_stack_impl(prov, span);
         AcquireProvenance(prov);
       }
     }
@@ -784,58 +778,57 @@ void __bsan_pop_frame(const Provenance *frame_start, uptr prot,
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_print(BorTag bor_tag, Block *alloc_info) {}
+void __bsan_print(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE void __bsan_debug_print(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_print(slot.tag, slot.block);
+  __bsan_print(slot);
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_print_borrow_state(BorTag bor_tag, Block *alloc_info) {}
+void __bsan_print_borrow_state(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_debug_print_borrow_state(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_print_borrow_state(slot.tag, slot.block);
+  __bsan_print_borrow_state(slot);
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_tree_size(BorTag bor_tag, Block *alloc_info) {}
+void __bsan_tree_size(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_debug_tree_size(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_tree_size(slot.tag, slot.block);
+  __bsan_tree_size(slot);
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_snapshot(BorTag bor_tag, Block *alloc_info) {}
+void __bsan_snapshot(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_debug_snapshot(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_snapshot(slot.tag, slot.block);
+  __bsan_snapshot(slot);
 }
 
-SANITIZER_WEAK_ATTRIBUTE void __bsan_print_diff(BorTag bor_tag,
-                                                Block *alloc_info) {}
+SANITIZER_WEAK_ATTRIBUTE void __bsan_print_diff(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_debug_print_diff(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_print_diff(slot.tag, slot.block);
+  __bsan_print_diff(slot);
 }
 
 // Asks the global state to run the garbage collector. Any thread may call this;
 // concurrent requests are coalesced into a single collection.
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_request_gc() { global_ctx()->requestGC(); }
+void __bsan_request_gc() { GlobalCtx()->RequestGc(); }
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_abort() { Die(); }

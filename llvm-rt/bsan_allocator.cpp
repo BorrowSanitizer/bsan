@@ -36,13 +36,13 @@ static uptr max_rust_malloc_size;
 } // namespace
 
 namespace __bsan {
-bool ShadowedMetadata::containsProvenance() {
-  return atomic_load(&this->rc, memory_order_relaxed) != 0;
+bool ShadowedMetadata::ContainsProvenance() {
+  return atomic_load(&this->rc_, memory_order_relaxed) != 0;
 }
 
-void ShadowedMetadata::setContainsProvenance(bool value) {
-  if (!atomic_load(&this->rc, memory_order_relaxed) == value)
-    atomic_store(&this->rc, value, memory_order_relaxed);
+void ShadowedMetadata::SetContainsProvenance(bool value) {
+  if (!atomic_load(&this->rc_, memory_order_relaxed) == value)
+    atomic_store(&this->rc_, value, memory_order_relaxed);
 }
 } // namespace __bsan
 
@@ -132,12 +132,12 @@ void __bsan::bsan_deallocate(void *p) {
   CHECK(p);
   ShadowedMetadata *meta =
       reinterpret_cast<ShadowedMetadata *>(allocator.GetMetaData(p));
-  if (meta->containsProvenance()) {
+  if (meta->ContainsProvenance()) {
     BlockGC gc;
     ClearShadow(p, meta->requested_size);
   }
   meta->requested_size = 0;
-  meta->setContainsProvenance(false);
+  meta->SetContainsProvenance(false);
   BsanThread *t = CurrentThread();
   if (t) {
     AllocatorCache *cache = t->allocator_cache();
@@ -206,9 +206,8 @@ uptr __bsan::bsan_mz_size(const void *p) {
     return 0;
   if (ShadowedMetadata *meta = GetAllocMetaData(p)) {
     return meta->requested_size;
-  } else {
-    return 0;
   }
+  return 0;
 }
 
 ShadowedMetadata *__bsan::GetAllocMetaData(const void *p) {
@@ -226,7 +225,7 @@ static void *BsanReallocate(void *old_p, uptr new_size, uptr alignment) {
   uptr old_size = meta->requested_size;
   uptr actually_allocated_size = allocator.GetActuallyAllocatedSize(old_p);
   if (new_size <= actually_allocated_size) {
-    if (new_size < old_size && meta->containsProvenance()) {
+    if (new_size < old_size && meta->ContainsProvenance()) {
       // If the allocation is shrinking, then clear any
       // provenance within the tail.
       BlockGC gc;
@@ -286,7 +285,7 @@ static uptr AllocationSizeFast(const void *p) {
 
 namespace __bsan {
 
-bool IsHeapAddr(void *addr) { return allocator.PointerIsMine((void *)addr); }
+bool IsHeapAddr(void *addr) { return allocator.PointerIsMine(addr); }
 
 bool IsHeapAddr(uptr addr) { return IsHeapAddr((void *)addr); }
 
@@ -325,8 +324,8 @@ void *bsan_valloc(uptr size) {
 }
 
 void *bsan_pvalloc(uptr size) {
-  uptr PageSize = GetPageSizeCached();
-  if (UNLIKELY(CheckForPvallocOverflow(size, PageSize))) {
+  uptr page_size = GetPageSizeCached();
+  if (UNLIKELY(CheckForPvallocOverflow(size, page_size))) {
     errno = errno_ENOMEM;
     if (AllocatorMayReturnNull())
       return nullptr;
@@ -334,8 +333,8 @@ void *bsan_pvalloc(uptr size) {
     ReportPvallocOverflow(size, &stack);
   }
   // pvalloc(0) should allocate one page.
-  size = size ? RoundUpTo(size, PageSize) : PageSize;
-  return SetErrnoOnNull(BsanAllocate(size, PageSize, false /*zeroise*/));
+  size = size ? RoundUpTo(size, page_size) : page_size;
+  return SetErrnoOnNull(BsanAllocate(size, page_size, false /*zeroise*/));
 }
 
 void *bsan_aligned_alloc(uptr alignment, uptr size) {

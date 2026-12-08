@@ -10,6 +10,7 @@
 #include "bsan.h"
 #include "bsan_interface_internal.h"
 #include "sanitizer_common/sanitizer_common.h"
+#include "sanitizer_common/sanitizer_posix.h"
 #if SANITIZER_LINUX
 #include <sys/mman.h>
 #include <sys/personality.h>
@@ -106,7 +107,7 @@ static bool InitShadow(bool init_origins, bool dry_run) {
     return false;
   }
 
-  const uptr maxVirtualAddress = GetMaxUserVirtualAddress();
+  const uptr max_virt_addr = GetMaxUserVirtualAddress();
 
   for (unsigned i = 0; i < kMemoryLayoutSize; ++i) {
     uptr start = kMemoryLayout[i].start;
@@ -115,7 +116,7 @@ static bool InitShadow(bool init_origins, bool dry_run) {
     MappingDesc::Type type = kMemoryLayout[i].type;
 
     // Check if the segment should be mapped based on platform constraints.
-    if (start >= maxVirtualAddress)
+    if (start >= max_virt_addr)
       continue;
 
     bool map = type == MappingDesc::SHADOW || type == MappingDesc::METADATA ||
@@ -158,14 +159,14 @@ static bool InitShadow(bool init_origins, bool dry_run) {
 }
 
 static void ReportUnavailableMemoryRegions(bool init_origins) {
-  const uptr maxVirtualAddress = GetMaxUserVirtualAddress();
+  const uptr max_virtual_addr = GetMaxUserVirtualAddress();
   for (unsigned i = 0; i < kMemoryLayoutSize; ++i) {
     uptr start = kMemoryLayout[i].start;
     uptr end = kMemoryLayout[i].end;
     uptr size = end - start;
     MappingDesc::Type type = kMemoryLayout[i].type;
 
-    if (start >= maxVirtualAddress)
+    if (start >= max_virtual_addr)
       continue;
 
     bool map = type == MappingDesc::SHADOW || type == MappingDesc::METADATA ||
@@ -269,7 +270,7 @@ ALWAYS_INLINE static void ClearIfOverlapping(uptr slot, uptr dst, uptr size) {
 // and it begins within [lo, hi). Otherwise, returns 0.
 ALWAYS_INLINE static uptr PointerWithin(uptr slot, uptr lo, uptr hi) {
   BorTag tag = *SlotTag(slot);
-  if (STRIP_TAG_OFFSET(tag) == kOmnivalidTag)
+  if (StripTagOffset(tag) == kOmnivalidTag)
     return 0;
   uptr start = slot + (tag & kBorTagOffsetMask);
   return lo <= start && start < hi ? start : 0;
@@ -346,7 +347,7 @@ ALWAYS_INLINE static void TransferSlot(uptr slot, uptr dest_start_addr,
   if (src_ptr_addr) {
     uptr from = SlotOf(src_ptr_addr);
     uptr to = src_ptr_addr + dest_start_addr - src_start_addr;
-    uptr tag = STRIP_TAG_OFFSET(*SlotTag(from)) | (to & kBorTagOffsetMask);
+    BorTag tag = StripTagOffset(*SlotTag(from)) | (to & kBorTagOffsetMask);
     StoreProvenance(SlotTag(slot), SlotBlock(slot), tag, *SlotBlock(from));
   } else {
     ClearIfOverlapping(slot, dest_start_addr, size);
@@ -452,6 +453,6 @@ void WriteShadow(void *dest, Provenance prov) {
   uptr slot = SlotOf((uptr)dest);
   // Record where the pointer begins within its slot.
   StoreProvenance(SlotTag(slot), SlotBlock(slot),
-                  prov.tag | ((uptr)dest & kBorTagOffsetMask), prov.block);
+                  prov.tag() | ((uptr)dest & kBorTagOffsetMask), prov.block());
 }
 } // namespace __bsan

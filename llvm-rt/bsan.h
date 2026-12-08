@@ -9,75 +9,130 @@
 #ifndef BSAN_H
 #define BSAN_H
 
-#include "bsan_allocator.h"
 #include "bsan_dense_slab.h"
-#include "bsan_shadow.h"
-#include "sanitizer_common/sanitizer_addrhashmap.h"
+#include "bsan_platform.h"
 #include "sanitizer_common/sanitizer_atomic.h"
 #include "sanitizer_common/sanitizer_common.h"
 #include "sanitizer_common/sanitizer_dense_map.h"
-#include "sanitizer_common/sanitizer_flag_parser.h"
-#include "sanitizer_common/sanitizer_flags.h"
-#include "sanitizer_common/sanitizer_internal_defs.h"
-#include "sanitizer_common/sanitizer_mutex.h"
+#include "sanitizer_common/sanitizer_dense_map_info.h"
 #include "sanitizer_common/sanitizer_placement_new.h"
-#include "sanitizer_common/sanitizer_procmaps.h"
-#include "sanitizer_common/sanitizer_report_decorator.h"
-#include "sanitizer_common/sanitizer_stackdepot.h"
-#include "sanitizer_common/sanitizer_stacktrace.h"
-#include "sanitizer_common/sanitizer_suppressions.h"
-#include "sanitizer_common/sanitizer_thread_registry.h"
-#include "sanitizer_common/sanitizer_tls_get_addr.h"
-#include "sanitizer_common/sanitizer_vector.h"
 
-using __sanitizer::AddrHashMap;
 using __sanitizer::atomic_uintptr_t;
 using __sanitizer::DenseMap;
 using __sanitizer::Mutex;
-using __sanitizer::StackTrace;
 using __sanitizer::u32;
 using __sanitizer::u64;
 using __sanitizer::u8;
 using __sanitizer::uptr;
-using __sanitizer::Vector;
-// The immediate caller PC of a runtime hook, captured at the retag/access
-// site. Symbolized lazily at display time as the error's origin note; the
-// primary error location comes from the live unwind in `HANDLE_ERROR`.
-typedef uptr Span;
 
-struct Provenance {
-  BorTag tag;
-  Block *block;
+namespace __bsan {
+
+// BorrowSanitizer associated every pointer with provenance metadata.
+// Provenance is two words: a tag and an allocation ID.
+
+typedef u64 BorTag;
+
+// The allocation ID is a pointer to metadata object, which we refer to as
+// as "block". Blocks are handed out by a concurrent "slab" allocator. Its
+// design is similar to mimalloc, but it was based on another slab allocator
+// used by TSAN.
+
+typedef DenseSlabAlloc<kMetadataSpace> BlockAllocator;
+extern BlockAllocator block_allocator;
+
+// Every block is uniquely identified by a 32-bit `BlockIndex`.
+typedef BlockAllocator::BlockIndex BlockIndex;
+
+// Provenance is tracked at the granularity of 8-byte slots.
+static constexpr uptr kMinProvAlignment = 8;
+
+// Borrow tags are 61 bits, so we allocate them in multiples of 8.
+static constexpr u64 kBorTagStride = 1 << 3;
+
+// After loading a borrow tag from memory, we need to mask out the lower
+// bits of the shift to accurately read its value.
+static constexpr u64 kBorTagOffsetMask = (kBorTagStride - 1);
+
+// Removes the slot offset from a tag that was loaded from shadow memory.
+static constexpr BorTag StripTagOffset(BorTag tag) {
+  return tag & ~kBorTagOffsetMask;
+}
+
+static_assert(kBorTagStride == kMinProvAlignment,
+              "tag offset bits must cover every byte of a provenance slot");
+
+// We reserve the first three values of the borrow tag to represent universal
+// permission states. If provenance has an omnivalid tag, then every access
+// using it is allowed.
+static constexpr BorTag kOmnivalidTag = BorTag(0 * kBorTagStride);
+
+// If a provenance value has an invalid tag, then every access is undefined
+// behavior. This is assigned to pointers to stack allocations before their
+// `lifetime.start`.
+static constexpr BorTag kInvalidTag = 1 * kBorTagStride;
+
+// If a provenance value has a wildcard tag, then it is optimistically resolved
+// against any allocation that has been globally "exposed" to integer to pointer
+// conversion.
+static constexpr BorTag kWildcardTag = 2 * kBorTagStride;
+
+static constexpr BorTag kFirstConcreteTag = 3 * kBorTagStride;
+
+// Every tag >=3 identifies a permission to access a concrete allocation.
+static constexpr bool IsConcrete(BorTag tag) {
+  return tag >= 3 * kBorTagStride;
+}
+
+// Pointer-level metadata.
+class Provenance {
+public:
+  constexpr Provenance() = default;
+  constexpr Provenance(BorTag tag, Block *block) : tag_(tag), block_(block) {}
+  Provenance(BorTag tag, BlockIndex idx) : tag_(tag), block_(idx.block()) {}
+
+  static constexpr Provenance omnivalid() {
+    return Provenance(kOmnivalidTag, nullptr);
+  }
+
+  static constexpr Provenance invalid() {
+    return Provenance(kInvalidTag, nullptr);
+  }
+
+  static constexpr Provenance wildcard() {
+    return Provenance(kWildcardTag, nullptr);
+  }
+
+  BlockIndex idx() const { return BlockIndex::MapInv(block_); }
+
+  constexpr BorTag tag() const { return tag_; }
+  constexpr Block *block() const { return block_; }
+
+  constexpr bool operator==(Provenance o) const {
+    return tag_ == o.tag_ && block_ == o.block_;
+  }
+  constexpr bool operator!=(Provenance o) const { return !(*this == o); }
+
+private:
+  BorTag tag_ = kOmnivalidTag;
+  Block *block_ = nullptr;
 };
 
+// We pass whole provenance values into Rust by value,
+// so `Provenance` needs to be C-ABI-compatible.
+static_assert(__is_trivially_copyable(Provenance));
+
+// A program counter, indicating the location of an error.
+// We refer to this as a "span".
+typedef uptr Span;
+
+// A function call registered via `atexit` or similar.
 struct AtExitRecord {
   void (*func)(void *arg);
   void *arg;
 };
 
-const Provenance OMNIVALID = {kOmnivalidTag, nullptr};
-
-static constexpr uptr kTLSSizeBytes = 800;
-
-extern SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL Provenance
-    *__bsan_shadow_stack;
-
-extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uint32_t __bsan_gc_trigger;
-
-extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uintptr_t __bsan_bor_tag_ctr;
-
-// Tree-node visits accumulated by the Rust runtime on this thread since the
-// last GC.
-extern SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL uptr __bsan_visits_since_gc;
-
-namespace __bsan {
-typedef DenseSlabAlloc<kMetadataSpace> BlockAllocator;
-extern BlockAllocator block_allocator;
-
-#define BLOCK_IDX(ptr) (block_allocator.InvMap(ptr))
-#define BLOCK_PTR(idx) (block_allocator.Map(idx))
-
-typedef uptr ThreadId;
+// The state of a mutator thread. This is inspired
+// the the Mono garbage collector.
 enum GCState : u32 {
   // This thread is executing uninstrumented
   // code. The garbage collector can ignore it.
@@ -93,16 +148,18 @@ enum GCState : u32 {
   kWaiting = 2
 };
 
-// Read the value of the gc trigger with the
+// Read the value of the G trigger with the
 // specified ordering.
-bool getGCTrigger(memory_order order);
+bool GetGCTrigger(memory_order order);
 
 // Write the value of the GC trigger using the
 // specified ordering.
-void setGCTrigger(bool state, memory_order order);
+void SetGCTrigger(bool state, memory_order order);
 
-// A flag that will block interceptors from being activated
-// for operations occuring in this thread.
+// A flag that blocks interceptors from being activated
+// for operations occuring in this thread. This is necessary
+// to prevent reentry from the Rust core, which might call
+// one of our intercepted memory intrinsics (e.g., memcpy).
 extern THREADLOCAL int block_interception;
 
 // Creates a scope in which interception will be disabled.
@@ -162,6 +219,38 @@ extern "C" {
 void __bsan_format_pending_ub(uptr user_frame_pc);
 }
 
+// These symbols need to be globally available because
+// they are used in API definitions.
+using __bsan::BorTag;
+using __bsan::kMinProvAlignment;
+using __bsan::Provenance;
+
+// We pass parameter's provenance values between function calls
+// using a static TLS array, much like MSan and DFsan. This must
+// be kept in-sync with the instrumentation pass.
+static constexpr uptr kTLSSizeBytes = 800;
+
+// A contiguous array of provenance values that have been
+// "rooted" by the current thread. We scan this array and
+// the shadow of the stack to identify roots during collection.
+extern SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL Provenance
+    *__bsan_shadow_stack;
+
+// A flag that triggers the garbage collector. This is set by the collector
+// thread, signaling to every mutator thread that it should perform a handshake
+// to briefly "stop the world" so that we can prune every tree.
+extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uint32_t __bsan_gc_trigger;
+
+// A global atomic counter used to allocate borrow tags. Tags must be
+// globally unique to ensure consistent lookup for nodes belonging to trees
+// for allocations that are accessed concurrently.
+extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uintptr_t __bsan_bor_tag_ctr;
+
+// We trigger the garbage collector based on how many nodes have been visited
+// by each thread. When one thread reaches a global visit count threshold, it
+// attempts to start the garbage collector.
+extern SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL uptr __bsan_visits_since_gc;
+
 namespace __bsan {
 
 // Capture the immediate caller PC of the runtime hook as the span.
@@ -194,4 +283,5 @@ namespace __bsan {
   }
 
 } // namespace __bsan
+
 #endif // BSAN_H

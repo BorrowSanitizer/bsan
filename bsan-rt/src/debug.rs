@@ -45,17 +45,18 @@ impl fmt::Display for DebugSummary {
 }
 
 macro_rules! debug_bsan {
-    ($op:literal, $p:expr, $bor_tag:ident, $alloc_info:expr) => {
+    ($op:literal, $p:expr, $prov:expr) => {
         #[cfg(feature = "debug")]
         {
+            let prov: Provenance = $prov;
             #[allow(unused_unsafe)]
-            let info = match $bor_tag {
+            let info = match prov.bor_tag {
                 BorTag::OMNIVALID => AllocInfoSummary::Omnivalid,
                 BorTag::INVALID => AllocInfoSummary::Null,
                 BorTag::WILDCARD => AllocInfoSummary::Wildcard,
-                _ => unsafe { &*$alloc_info }.summarize(),
+                _ => unsafe { &*prov.alloc_info }.summarize(),
             };
-            let summary = DebugSummary { op: $op, ptr: $p as usize, bor_tag: $bor_tag, info };
+            let summary = DebugSummary { op: $op, ptr: $p as usize, bor_tag: prov.bor_tag, info };
             libc_print::std_name::println!("{}", summary);
         }
     };

@@ -30,6 +30,7 @@
 
 using namespace __sanitizer;
 using namespace __bsan;
+
 // Interception is particularly tricky for BorrowSanitizer,
 // because we need to coordinate with the garbage collector.
 // An intercepted function will begin in "gc-safe" mode,
@@ -133,7 +134,7 @@ INTERCEPTOR(void, free, void *ptr) {
   if (!already_in_scope && INST_CALLER(free)) {
     BlockGC blocked;
     Provenance slot = GetParamSlot(0);
-    bool had_error = __bsan_dealloc(ptr, slot.tag, slot.block, span);
+    bool had_error = __bsan_dealloc(ptr, slot, span);
     HANDLE_ERROR_PC_BP(had_error, pc, bp);
   }
   return bsan_deallocate(ptr);
@@ -164,7 +165,7 @@ INTERCEPTOR(void *, realloc, void *ptr, SIZE_T size) {
     BlockGC gc;
     if (is_inst && ptr != nullptr) {
       Provenance slot = GetParamSlot(0);
-      bool had_error = __bsan_dealloc(ptr, slot.tag, slot.block, span);
+      bool had_error = __bsan_dealloc(ptr, slot, span);
       HANDLE_ERROR_PC_BP(had_error, pc, bp);
     }
     void *nptr = bsan_realloc(ptr, size);
@@ -306,9 +307,9 @@ SANITIZER_INTERFACE_ATTRIBUTE void __bsan_memcpy(void *dest, const void *src,
 void BSanAtExitWrapper() {
   AtExitRecord *r;
   {
-    Lock l(&global_ctx()->AtExitMutex());
+    Lock l(&GlobalCtx()->at_exit_lock());
 
-    Vector<AtExitRecord *> &stack = global_ctx()->AtExitStack();
+    Vector<AtExitRecord *> &stack = GlobalCtx()->at_exit_stack();
     uptr element = stack.Size() - 1;
     r = stack[element];
     stack.PopBack();
@@ -357,10 +358,10 @@ static int setup_at_exit_wrapper(void (*f)(), void *arg, void *dso) {
   if (!dso) {
     // NetBSD does not preserve the 2nd argument if dso is equal to 0
     // Store ctx in a local stack-like structure
-    Lock l(&global_ctx()->AtExitMutex());
+    Lock l(&GlobalCtx()->at_exit_lock());
     res = REAL(__cxa_atexit)((void (*)(void *a))BSanAtExitWrapper, 0, 0);
     if (!res) {
-      global_ctx()->AtExitStack().PushBack(r);
+      GlobalCtx()->at_exit_stack().PushBack(r);
     }
   } else {
     res = REAL(__cxa_atexit)(BSanCxaAtExitWrapper, r, dso);
