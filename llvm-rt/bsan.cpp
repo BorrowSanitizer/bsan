@@ -485,8 +485,18 @@ void __bsan_safepoint_poll() {
   BsanThread *thread = CurrentThread();
   if (UNLIKELY(!thread))
     return;
+  // The "monotonic" load that we emit in LLVM
+  // at safepoints may read a stale value. That is,
+  // it may read "true" from the trigger for a collection
+  // that has already finished. We emit an additional
+  // "acquire" load here, which is ordered with the release
+  // store in "Step 3" (see `bsan_global.cpp`) to avoid
+  // unnecessarily polling.
   if (!GetGCTrigger(memory_order_acquire))
     return;
+  // Polling ensures that this relaxed store will be
+  // visible to the collector. 
+  thread->PublishStackPointer(memory_order_relaxed);
   thread->poll();
 }
 

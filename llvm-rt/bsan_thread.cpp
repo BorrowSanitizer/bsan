@@ -161,10 +161,15 @@ void BsanThread::Init() {
 }
 
 bool BsanThread::EnterSafeMode() {
-  PublishStackPointer(memory_order_relaxed);
   auto prev_state = GetGCState(memory_order_relaxed);
+  bool was_unsafe = prev_state == GCState::kUnsafe;
+  // We need to update our stack pointer if we are entering
+  // safe mode, so that the GC can accurately observe its
+  // value.
+  if (was_unsafe)
+    PublishStackPointer(memory_order_relaxed);
   SetGCState(GCState::kSafe, memory_order_release);
-  return prev_state == GCState::kUnsafe;
+  return was_unsafe;
 }
 
 void BsanThread::poll() {
@@ -173,47 +178,38 @@ void BsanThread::poll() {
   // signal handler, then we'll be kicked out of the waiting state
   // back into the unsafe state, which is an invalid transition.
   // Only the GC is allowed to move threads out of waiting.
-
-  // As a precondition, we have observed that the GC trigger is
-  // set. This value might be stale because we use cheap, monotonic
-  // loads at safepoints.
-
-  // We can use a relaxed store to update the stack pointer because
-  // this will be ordered before the release store within the loop,
-  // which is ordered before with the collector's acquire load
-  // during "Step 2". Once the world is stopped, the collector
-  // will see the current value of the stack pointer.
-  PublishStackPointer(memory_order_relaxed);
   do {
     SetGCState(GCState::kWaiting, memory_order_release);
-    // `FutexWait` will load the value of the trigger such that is
-    // is equivalent to `GetGCTrigger(memory_order_seq_cst)`. This
-    // prevents us from erroneously waiting if the value of the
-    // trigger is stale. In that case, we will proceed and try to
-    // break out of the loop.
+    // We rely on `FutexWait` to return without suspending
+    // the current thread if the trigger is false.
     FutexWait(&__bsan_gc_trigger, 1);
   } while (!TryEnterUnsafeMode());
 }
 
-// Returns true if this thread successfully transitioned to unsafe
-// mode, and can return to executing. If false, then this thread must
-// poll again until the GC is finished.
+// Returns true if this thread successfully transitioned to
+// unsafe mode, and can return to executing. If false, then
+// this thread must poll again until the GC is finished.
 bool BsanThread::TryEnterUnsafeMode() {
-  // The membarrier issued by the collector in "Step 1"
+  // The `membarrier` issued by the collector in "Step 1"
   // allows us to use a relaxed ordering for this operation.
+  // This is the classic, asymmetric Dekker synchronization
+  // pattern. The GC stores the trigger and reads our state,
+  // and we do the reverse. This operation is executed
+  // frequently, when threads enter and exit uninstrumented
+  // operations. The membarrier allows us to use weaker orderings
+  // (relaxed, then acquire, without a hardware fence) on this fast
+  // path in exchange for an expensive `membarrier` during infrequent
+  // GC runs.
   SetGCState(kUnsafe, memory_order_relaxed);
-  // This fence is a no-op at runtime, but it prevents the
-  // store above from being ordered after the load below.
+  // This fence is a no-op at runtime. It prevents the
+  // compiler from ordering `SetGCState` after `GetGCTrigger`
+  // below.
   atomic_signal_fence(memory_order_seq_cst);
-
   // We need to use an acquire load here to
-  // return to unsafe mode. When we poll, `FutexWait` uses a
-  // sequentially consistent load to read the GC trigger,
-  // but glibc does not rely on this for ordering, and we do not
-  // have any similar operation happening when we exit safe mode.
-  // This acquire load is paired with the release store made by
-  // the collector in "Step 3", and ensures that we will observe
-  // any changes that the collector made to our thread-local state.
+  // return to unsafe mode. This is paired with the release
+  // store made by the collector in "Step 3", and ensures
+  // that we will observe any changes that the collector made
+  // to our thread-local state.
   return !GetGCTrigger(memory_order_acquire);
 }
 

@@ -26,7 +26,6 @@ void GlobalContext::InitGC() { InitMembarrier(); }
 
 struct ScopedStopTheWorldLock {
   ScopedThreadLock &threads;
-
   // Our handshake has multiple steps. Each step is labelled,
   // with corresponding documentation in the per-thread handshake
   // implementation (`bsan_thread.cpp`).
@@ -82,8 +81,8 @@ struct ScopedStopTheWorldLock {
     // Step 3: set the trigger to false and wake every thread.
     // Similar to Step 2, this release store is paired with an
     // acquire load during the polling loop, which ensures that
-    // every thread being waked here will immediately see that
-    // the GC is over.
+    // every thread waked here will immediately see that the GC 
+    // is over.
     SetGCTrigger(false, memory_order_release);
     FutexWake(&__bsan_gc_trigger, INT32_MAX);
   }
@@ -255,7 +254,6 @@ void GlobalContext::RequestGC() {
         Lock zct_lock(&GlobalCtx()->global_zct_lock_);
         {
           {
-
             ProvenanceSet snap;
             RunGarbageCollector(snap, threads);
           }
