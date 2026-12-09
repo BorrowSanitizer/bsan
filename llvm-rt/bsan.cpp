@@ -485,10 +485,7 @@ void __bsan_safepoint_poll() {
   BsanThread *thread = CurrentThread();
   if (UNLIKELY(!thread))
     return;
-  // We use a relaxed load at safepoints. If a poll gets triggered,
-  // we need to check again using a stronger ordering, in case we
-  // saw a stale value.
-  if (!atomic_load(&__bsan_gc_trigger, memory_order_acquire))
+  if (!GetGCTrigger(memory_order_acquire))
     return;
   thread->poll();
 }

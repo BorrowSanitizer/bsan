@@ -26,19 +26,16 @@ void GlobalContext::InitGC() { InitMembarrier(); }
 
 struct ScopedStopTheWorldLock {
   ScopedThreadLock &threads;
-  ScopedStopTheWorldLock(ScopedThreadLock &threads) : threads(threads) {
-    // Announce to the world that we would like every thread to stop.
-    // This uses a relaxed ordering, which is fine, because we're about
-    // to issue a membarrier.
-    SetGCTrigger(true, memory_order_relaxed);
 
-    // Here, we write to the GC trigger and then read each thread's state.
-    // Elsewhere, each thread is setting its state and then reading
-    // the trigger. We need these operations to have a global, sequentially
-    // consistent order. It's cheaper to use an expensive memory barrier
-    // here in the GC, which fires rarely, than to make every read and write
-    // to these values into an atomic operation with a sequentially consistent
-    // order.
+  // Our handshake has multiple steps. Each step is labelled,
+  // with corresponding documentation in the per-thread handshake
+  // implementation (`bsan_thread.cpp`).
+  ScopedStopTheWorldLock(ScopedThreadLock &threads) : threads(threads) {
+    // Step 1: announce to the world that we would like every thread to stop.
+    // We can use a relaxed ordering here, because we are about to
+    // issue a membarrier, which ensures that this store will be visible
+    // to every thread.
+    SetGCTrigger(true, memory_order_relaxed);
     Membarrier();
 
     uptr visit_counter = 0;
@@ -66,6 +63,9 @@ struct ScopedStopTheWorldLock {
       visit_counter++;
 
       bool all_stopped = EveryThread(threads, [&](BsanThread *thread) {
+        // Step 2: Visit each thread and read its state. This uses an
+        // acquire load, which is paired with a release store executed
+        // by each thread during polling.
         return thread == CurrentThread() ||
                thread->GetGCState(memory_order_acquire) != GCState::kUnsafe;
       });
@@ -79,8 +79,11 @@ struct ScopedStopTheWorldLock {
   }
 
   ~ScopedStopTheWorldLock() {
-    // We want a release ordering here, paired
-    // with the acquire ordering in `BsanThread::TryEnterUnsafeMode`.
+    // Step 3: set the trigger to false and wake every thread.
+    // Similar to Step 2, this release store is paired with an
+    // acquire load during the polling loop, which ensures that
+    // every thread being waked here will immediately see that
+    // the GC is over.
     SetGCTrigger(false, memory_order_release);
     FutexWake(&__bsan_gc_trigger, INT32_MAX);
   }
@@ -124,6 +127,8 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
           snap->Insert(prov);
         }
 
+        // We can use a relaxed load here. This value has been
+        // synchronized by the acquire / release pair in "Step 2".
         uptr sp = thread->GetStackPointer(memory_order_relaxed);
 
         // Next, we scan the shadow of the thread's stack. There are
