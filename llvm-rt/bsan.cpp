@@ -495,7 +495,7 @@ void __bsan_safepoint_poll() {
   if (!GetGCTrigger(memory_order_acquire))
     return;
   // Polling ensures that this relaxed store will be
-  // visible to the collector. 
+  // visible to the collector.
   thread->PublishStackPointer(memory_order_relaxed);
   thread->poll();
 }
