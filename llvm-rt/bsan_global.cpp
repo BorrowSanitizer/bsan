@@ -22,7 +22,7 @@ namespace __bsan {
 static const uptr kNumIterationsBeforeCheck = 100;
 static const uptr kNanoToMS = 1000000;
 
-void GlobalContext::InitGc() { InitMembarrier(); }
+void GlobalContext::InitGC() { InitMembarrier(); }
 
 struct ScopedStopTheWorldLock {
   ScopedThreadLock &threads;
@@ -220,7 +220,7 @@ void GlobalContext::CollectGarbage(ProvenanceSet *snap) {
   block_allocator.FlushCache(&block_cache_);
 }
 
-void GlobalContext::RequestGc() {
+void GlobalContext::RequestGC() {
   CurrentThread()->PublishStackPointer(memory_order_relaxed);
   // Get the current generation count
   uptr gen = atomic_load(&gc_gen_, memory_order_acquire);

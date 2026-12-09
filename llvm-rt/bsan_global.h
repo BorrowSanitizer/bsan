@@ -19,14 +19,14 @@ namespace __bsan {
 // Global state associated with the runtime.
 struct GlobalContext {
 public:
-  GlobalContext() { InitGc(); }
+  GlobalContext() { InitGC(); }
   Mutex &at_exit_lock() { return at_exit_lock_; }
   Vector<AtExitRecord *> &at_exit_stack() { return at_exit_stack_; }
 
   // Requests for the garbage collector to be invoked. This is
   // a thread safe operation; any series of threads can simultaneously
   // try to start the GC, and only one will succeed.
-  void RequestGc();
+  void RequestGC();
   void AcquireProvenance(Provenance prov);
   void AcquireProvenance(ProvenanceSet &source);
 
@@ -37,7 +37,7 @@ public:
 private:
   Mutex global_zct_lock_;
 
-  void InitGc();
+  void InitGC();
 
   // When a thread exits, its zero count table needs to be
   // retained so that we can clean up any of the provenance

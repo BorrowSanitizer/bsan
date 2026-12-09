@@ -27,6 +27,8 @@ SET(BSAN_HEADERS
   bsan_shadow.h
   bsan_allocator.h
   bsan_global.h
+  bsan_platform.h
+  bsan_dense_slab.h
 )
 
 set(BSAN_SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR})

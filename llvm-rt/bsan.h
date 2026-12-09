@@ -27,7 +27,7 @@ using __sanitizer::uptr;
 
 namespace __bsan {
 
-// BorrowSanitizer associated every pointer with provenance metadata.
+// BorrowSanitizer associates every pointer with provenance metadata.
 // Provenance is two words: a tag and an allocation ID.
 
 typedef u64 BorTag;
@@ -120,6 +120,8 @@ private:
 // We pass whole provenance values into Rust by value,
 // so `Provenance` needs to be C-ABI-compatible.
 static_assert(__is_trivially_copyable(Provenance));
+static_assert(__is_standard_layout(Provenance));
+static_assert(sizeof(Provenance) == 2 * sizeof(uptr));
 
 // A program counter, indicating the location of an error.
 // We refer to this as a "span".
@@ -132,7 +134,7 @@ struct AtExitRecord {
 };
 
 // The state of a mutator thread. This is inspired
-// the the Mono garbage collector.
+// the Mono garbage collector.
 enum GCState : u32 {
   // This thread is executing uninstrumented
   // code. The garbage collector can ignore it.
@@ -148,7 +150,7 @@ enum GCState : u32 {
   kWaiting = 2
 };
 
-// Read the value of the G trigger with the
+// Read the value of the GC trigger with the
 // specified ordering.
 bool GetGCTrigger(memory_order order);
 
@@ -225,7 +227,7 @@ using __bsan::BorTag;
 using __bsan::kMinProvAlignment;
 using __bsan::Provenance;
 
-// We pass parameter's provenance values between function calls
+// We pass parameters' provenance values between function calls
 // using a static TLS array, much like MSan and DFsan. This must
 // be kept in-sync with the instrumentation pass.
 static constexpr uptr kTLSSizeBytes = 800;

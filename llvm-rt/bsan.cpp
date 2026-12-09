@@ -172,7 +172,7 @@ static void MaybeRequestGC() {
   // thread is already collecting or has just finished, and only a collection
   // that succeeds resets our counter.
   __bsan_visits_since_gc = 0;
-  GlobalCtx()->RequestGc();
+  GlobalCtx()->RequestGC();
 }
 
 // Returns the desired length for the current stack trace.
@@ -194,9 +194,9 @@ Provenance GetParamSlot(uptr idx) {
 
 // Returns a pointer to the slot on the shadow stack at the given index.
 // The shadow stack grows downward, so we subtract by the given index
-// plus one to adjust the for the the zero-th slot.
+// plus one to adjust the for the zero-th slot.
 Provenance *GetRetValSlot(uptr idx) {
-  Provenance *slot = &__bsan_shadow_stack[-((sptr)(idx + 1))];
+  Provenance *slot = __bsan_shadow_stack - (idx + 1);
   __bsan_shadow_stack = slot;
   return slot;
 }
@@ -320,7 +320,7 @@ static void BsanOnDeadlySignal(int signo, void *siginfo, void *context) {
 }
 
 extern "C" SANITIZER_WEAK_ATTRIBUTE void
-__bsan_internal_init(SharedSanitizerFlags *flags) {}
+__bsan_internal_init(SharedSanitizerFlags *_flags) {}
 
 static bool BsanInitInternal() {
   if (LIKELY(BsanInited()))
@@ -642,7 +642,7 @@ bool __bsan_rc_inc_impl(Provenance prov);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_rc_inc(BorTag tag, Block *info, void *dest_shadow) {
-  // Tags read from shadow memory may carry a slot offset,
+  // Tags read from shadow memory may carry a slot offset.
   tag = StripTagOffset(tag);
   if (!IsConcrete(tag))
     return;
@@ -828,7 +828,7 @@ void __bsan_debug_print_diff(void *ptr) {
 // Asks the global state to run the garbage collector. Any thread may call this;
 // concurrent requests are coalesced into a single collection.
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_request_gc() { GlobalCtx()->RequestGc(); }
+void __bsan_request_gc() { GlobalCtx()->RequestGC(); }
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_abort() { Die(); }

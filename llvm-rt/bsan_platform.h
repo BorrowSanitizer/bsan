@@ -15,19 +15,19 @@
 using __sanitizer::uptr;
 
 // Provenance is two words: a tag and an ID. Each word is
-// stored within a separate shadow memory region. 
+// stored within a separate shadow memory region.
 //
-//             +---------------------+
-//             | * |     pointer     |
-//             +---------------------+
-//  Shadow 1:  |       tag   | * |  -  
-//             |-----------------|-  
-//  Shadow 2:  |       ID        | 
-//             +-----------------+
-//                          *Shift
+//             +-------------------------+
+//             | * |       pointer       |
+//             +-------------------------+
+//  Shadow 1:  |         tag         | * |
+//             |---------------------+---|
+//  Shadow 2:  |           ID            |
+//             +-------------------------+
+//                            * = shift
 //
-// We reserve the lower three bits of the tag to track a 
-// pointer's offset in application memory relative to its 
+// We reserve the lower three bits of the tag to track a
+// pointer's offset in application memory relative to its
 // provenance in shadow memory. We refer to this as the "shift".
 
 struct MappingDesc {

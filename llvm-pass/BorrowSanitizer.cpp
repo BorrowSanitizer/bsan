@@ -1685,7 +1685,7 @@ class BorrowSanitizerVisitor : public InstVisitor<BorrowSanitizerVisitor> {
   // instruction at the beginning of the basic block. Each new shadow slot for
   // a PHI node must be allocated starting at this location to ensure that
   // earlier slots are allocated before later ones. If we dynamically computed
-  // the the first non-PHI insertion point every time, then it would be
+  // the first non-PHI insertion point every time, then it would be
   // different for each call, and we would allocate the slots for the last PHI
   // node before the slots for the first one, leading to an SSA dominance
   // violation.
