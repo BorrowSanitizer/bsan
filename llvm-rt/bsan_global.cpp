@@ -22,7 +22,7 @@ namespace __bsan {
 static const uptr kNumIterationsBeforeCheck = 100;
 static const uptr kNanoToMS = 1000000;
 
-void GlobalContext::initGC() { InitMembarrier(); }
+void GlobalContext::InitGC() { InitMembarrier(); }
 
 struct ScopedStopTheWorldLock {
   ScopedThreadLock &threads;
@@ -30,7 +30,7 @@ struct ScopedStopTheWorldLock {
     // Announce to the world that we would like every thread to stop.
     // This uses a relaxed ordering, which is fine, because we're about
     // to issue a membarrier.
-    setGCTrigger(true, memory_order_relaxed);
+    SetGCTrigger(true, memory_order_relaxed);
 
     // Here, we write to the GC trigger and then read each thread's state.
     // Elsewhere, each thread is setting its state and then reading
@@ -55,7 +55,7 @@ struct ScopedStopTheWorldLock {
                  elapsed_ms, flags()->gc_hang_threshold_ms);
           ForEachThread(threads, [&](BsanThread *thread) {
             if (thread != CurrentThread() &&
-                thread->getGCState(memory_order_acquire) == GCState::kUnsafe) {
+                thread->GetGCState(memory_order_acquire) == GCState::kUnsafe) {
               Printf("  Thread T%u (os_id %zu) has not reached a safepoint.\n",
                      thread->tid(), thread->os_id);
             }
@@ -67,7 +67,7 @@ struct ScopedStopTheWorldLock {
 
       bool all_stopped = EveryThread(threads, [&](BsanThread *thread) {
         return thread == CurrentThread() ||
-               thread->getGCState(memory_order_acquire) != GCState::kUnsafe;
+               thread->GetGCState(memory_order_acquire) != GCState::kUnsafe;
       });
       if (all_stopped)
         break;
@@ -80,75 +80,72 @@ struct ScopedStopTheWorldLock {
 
   ~ScopedStopTheWorldLock() {
     // We want a release ordering here, paired
-    // with the acquire ordering in `BsanThread::tryEnterUnsafeMode`.
-    setGCTrigger(false, memory_order_release);
+    // with the acquire ordering in `BsanThread::TryEnterUnsafeMode`.
+    SetGCTrigger(false, memory_order_release);
     FutexWake(&__bsan_gc_trigger, INT32_MAX);
   }
 };
 
-void GlobalContext::acquireProvenance(Provenance prov) {
+void GlobalContext::AcquireProvenance(Provenance prov) {
   Lock lock(&global_zct_lock_);
-  global_zct_.insert(prov);
+  global_zct_.Insert(prov);
 }
 
-void GlobalContext::acquireProvenance(ProvenanceSet &source) {
+void GlobalContext::AcquireProvenance(ProvenanceSet &source) {
   Lock lock(&global_zct_lock_);
-  global_zct_.takeFrom(source);
+  global_zct_.TakeFrom(source);
 }
 
-void GlobalContext::MergeZeroCounts(Snapshot *snap, ProvenanceSet &zct) {
-  zct.retainIf([&](BlockIndex idx, BorTag tag) -> bool {
-    Provenance prov = {tag, BLOCK_PTR(idx)};
-    if (snap->live.contains(prov)) {
+void GlobalContext::MergeZeroCounts(ProvenanceSet *snap, ProvenanceSet &zct) {
+  zct.RetainIf([&](Provenance prov) -> bool {
+    if (snap->Contains(prov)) {
       return true;
     }
-    global_ctx()->pending_.insert(prov);
+    GlobalCtx()->pending_.Insert(prov);
     return false;
   });
 }
 
-void GlobalContext::RunGarbageCollector(Snapshot &snap,
+void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
                                         ScopedThreadLock &threads) {
   ForEachThread(
       threads,
-      [](BsanThread *thread, Snapshot *snap) {
+      [](BsanThread *thread, ProvenanceSet *snap) {
         // Each thread has three different areas that
         // we need to scan to identify provenance values in
         // shadow memory. First, we look at the "shadow roots",
         // which store the provenance of values that may have been
         // loaded into registers at the time the world is stopped.
-        for (auto prov : thread->shadowRoots()) {
-          snap->live.insert(prov);
+        for (auto prov : thread->ShadowRoots()) {
+          snap->Insert(prov);
         }
+
+        uptr sp = thread->GetStackPointer(memory_order_relaxed);
 
         // Next, we scan the shadow of the thread's stack. There are
         // two different ranges of the stack that we need to consider:
         // The range [sp, top) includes all values within the shadow of
         // live stack allocations. These must be read and then left untouched.
-        uptr sp = thread->getStackPointer(memory_order_relaxed);
-        ShadowRange live = thread->shadowStack(sp);
-        for (uptr i = 0; i < live.size; i++) {
-          // Tags in shadow memory may carry a slot offset.
-          if (live.blocks[i])
-            snap->live.insert({STRIP_TAG_OFFSET(live.tags[i]), live.blocks[i]});
+        for (auto prov : thread->ShadowStack(sp)) {
+          snap->Insert(prov);
         }
 
         // The next range is [bottom, sp). These values are below the
         // current stack pointer, and correspond to the shadow of stack
-        // allocations that were live at one point in time since the last GC
-        // pass. We need to clear these values so that they are not
+        // allocations that were live at one point in time since the last
+        // GC pass. We need to clear these values so that they are not
         // "resurrected" within the shadow of uninitialized allocations in
         // future stack frames that get pushed. A thread only publishes its
         // stack pointer when it reaches a safepoint, so we cannot know how far
         // below the stack pointer it has been. Instead, we drop every page of
         // shadow memory beneath it.
-        thread->releaseDeadShadowStack(sp);
+        thread->ReleaseDeadShadowStack(sp);
       },
       &snap);
 
   ForEachThread(
       threads,
-      [](BsanThread *thread, Snapshot *snap) {
+      [](BsanThread *thread, ProvenanceSet *snap) {
         // Drain the zero-count tables for each thread, as well
         // as the global zero count table. This happens in a separate
         // step from scanning the stacks, since we need to know if a
@@ -158,12 +155,13 @@ void GlobalContext::RunGarbageCollector(Snapshot &snap,
       },
       &snap);
 
-  MergeZeroCounts(&snap, global_ctx()->global_zct_);
+  MergeZeroCounts(&snap, GlobalCtx()->global_zct_);
   // Only one thread needs to reach `visits_per_gc` to get us here, so every
   // thread's counter starts over from the collection we are about to perform.
   ForEachThread(
       threads,
-      [](BsanThread *thread, Snapshot *) { thread->ResetVisitCount(); }, &snap);
+      [](BsanThread *thread, ProvenanceSet *) { thread->ResetVisitCount(); },
+      &snap);
   // Prune all unreachable nodes, destroying
   // allocations that have had their trees fully pruned.
   // At the moment, we wait until after restarting the
@@ -173,20 +171,20 @@ void GlobalContext::RunGarbageCollector(Snapshot &snap,
   // bump allocator used to hand out allocation metadata,
   // so a thread might be in the middle of its critical
   // section during this point.
-  global_ctx()->CollectGarbage(&snap);
+  GlobalCtx()->CollectGarbage(&snap);
 }
 
-void GlobalContext::CollectGarbage(Snapshot *snap) {
+void GlobalContext::CollectGarbage(ProvenanceSet *snap) {
   ProvenanceSet still_pending;
-  pending_.drain([&](BlockIndex idx, BorTagSet &tags) {
-    Block *info = BLOCK_PTR(idx);
-    tags.forEach([&](BorTag tag) {
+  pending_.Drain([&](BlockIndex index, BorTagSet &tags) {
+    Block *info = index.block();
+    tags.ForEach([&](BorTag tag) {
       // None of the borrow tags in the pending set
       // are live on the stack at this point.
       // They might be live on the heap, with a nonzero
       // reference count, or their underlying allocation
       // could be live on the shadow stack under a different tag,
-      DCHECK(!snap->live.contains({tag, info}));
+      DCHECK(!snap->Contains(Provenance(tag, index)));
     });
     auto status = __bsan_prune(info, tags.data(), tags.size());
     if (status == PruneResult::Remove)
@@ -194,16 +192,16 @@ void GlobalContext::CollectGarbage(Snapshot *snap) {
     if (status == PruneResult::Eject) {
       // Every tag has been removed from the tree.
       // The reference count for this allocation is zero.
-      if (!snap->live.contains(idx)) {
+      if (!snap->Contains(index)) {
         // The root is no longer present on any
         // of the shadow stacks. We can retire it.
         {
           InterceptorBarrier barrier;
           __bsan_eject(info);
         }
-        FreeBlock(idx);
+        FreeBlock(index);
       } else {
-        still_pending.insert(idx);
+        still_pending.Insert(index);
       }
       return;
     }
@@ -215,24 +213,24 @@ void GlobalContext::CollectGarbage(Snapshot *snap) {
       // of its aliases is within a ZCT. We need to
       // insert the allocation into the pending set,
       // without providing any tags for it.
-      still_pending.insert(idx);
+      still_pending.Insert(index);
     }
   });
-  pending_.swap(still_pending);
+  pending_.Swap(still_pending);
   block_allocator.FlushCache(&block_cache_);
 }
 
-void GlobalContext::requestGC() {
-  CurrentThread()->publishStackPointer(memory_order_relaxed);
+void GlobalContext::RequestGC() {
+  CurrentThread()->PublishStackPointer(memory_order_relaxed);
   // Get the current generation count
-  uptr gen = atomic_load(&gc_gen, memory_order_acquire);
+  uptr gen = atomic_load(&gc_gen_, memory_order_acquire);
   // Try and lock the garbage collector
   uptr expected = 0;
-  if (atomic_compare_exchange_strong(&gc_lock, &expected, 1,
+  if (atomic_compare_exchange_strong(&gc_lock_, &expected, 1,
                                      memory_order_acquire)) {
     // Check the generation count. If it is different from before,
     // then somebody else got here first and already ran the GC.
-    uptr current_gen = atomic_load(&gc_gen, memory_order_acquire);
+    uptr current_gen = atomic_load(&gc_gen_, memory_order_acquire);
     if (gen == current_gen) {
       {
         // No new threads are created
@@ -244,24 +242,24 @@ void GlobalContext::requestGC() {
         ScopedStopTheWorldLock world(threads);
         // Nothing can add to the global
         // zero count table.
-        Lock zct_lock(&global_ctx()->global_zct_lock_);
+        Lock zct_lock(&GlobalCtx()->global_zct_lock_);
         {
           {
 
-            Snapshot snap;
+            ProvenanceSet snap;
             RunGarbageCollector(snap, threads);
           }
         }
       }
-      atomic_fetch_add(&gc_gen, 1, memory_order_relaxed);
+      atomic_fetch_add(&gc_gen_, 1, memory_order_relaxed);
     }
     // Release the lock, allowing the GC to run again.
-    atomic_store(&gc_lock, 0, memory_order_release);
+    atomic_store(&gc_lock_, 0, memory_order_release);
   }
 }
 
 alignas(64) static char gctx[sizeof(GlobalContext)];
-GlobalContext *global_ctx() {
+GlobalContext *GlobalCtx() {
   return reinterpret_cast<GlobalContext *>(&gctx[0]);
 }
 

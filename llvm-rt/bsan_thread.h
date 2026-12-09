@@ -16,6 +16,7 @@
 #include "sanitizer_common/sanitizer_internal_defs.h"
 #include "sanitizer_common/sanitizer_posix.h"
 #include "sanitizer_common/sanitizer_thread_arg_retval.h"
+#include "sanitizer_common/sanitizer_thread_registry.h"
 
 using namespace __sanitizer;
 
@@ -72,16 +73,16 @@ public:
 
   u32 tid() { return context_->tid; }
   BsanThreadContext *context() { return context_; }
-  void setContext(BsanThreadContext *context) { context_ = context; }
+  void SetContext(BsanThreadContext *context) { context_ = context; }
 
   // Returns the top of the "real" stack associated with this thread.
-  uptr stackTop() const { return stack_top_; }
+  uptr stack_top() const { return stack_top_; }
 
   // Returns the bottom of the "real" stack associated with this thread.
-  uptr stackBottom() const { return stack_bottom_; }
+  uptr stack_bottom() const { return stack_bottom_; }
 
-  ArrayRef<Provenance> shadowRoots() const {
-    Provenance *cursor = shadowRootCursor();
+  ArrayRef<Provenance> ShadowRoots() const {
+    Provenance *cursor = shadow_stack_ptr_ ? *shadow_stack_ptr_ : nullptr;
     Provenance *top =
         (Provenance *)((uptr)shadow_stack_bottom_ + shadow_stack_size_);
     if (cursor == nullptr || cursor > top) {
@@ -93,22 +94,17 @@ public:
   // Returns the shadow memory for the live region of this thread's "real"
   // stack, from the given stack pointer up to the top of the stack.
   // This can only be called when the world has been stopped.
-  ShadowRange shadowStack(uptr sp) const { return ShadowRange(sp, stack_top_); }
+  ShadowRange ShadowStack(uptr sp) const { return ShadowRange(sp, stack_top_); }
 
   // Zeroes the shadow memory for the dead region of this thread's "real"
   // stack, from the bottom of the stack up to the given stack pointer.
   // This can only be called when the world has been stopped.
-  void releaseDeadShadowStack(uptr sp) const {
+  void ReleaseDeadShadowStack(uptr sp) const {
     ReleaseShadow(stack_bottom_, sp & ~(kMinProvAlignment - 1));
   }
 
-  // Returns the current value of this thread's shadow stack pointer.
-  Provenance *shadowRootCursor() const {
-    return shadow_stack_ptr_ ? *shadow_stack_ptr_ : nullptr;
-  }
-
-  void publishStackPointer(memory_order order);
-  uptr getStackPointer(memory_order order);
+  void PublishStackPointer(memory_order order);
+  uptr GetStackPointer(memory_order order);
 
   // Zeroes this thread's tree-node visit counter. This writes to another
   // thread's thread-local storage, so it can only be called when the world
@@ -119,23 +115,23 @@ public:
   }
 
   AllocatorCache *allocator_cache() { return &allocator_cache_; }
-
   RustAllocatorCache *rust_allocator_cache() { return &rust_allocator_cache_; }
 
-  void acquireProvenance(Provenance prov) { zct_.insert(prov); }
+  void AcquireProvenance(Provenance prov) { zct_.Insert(prov); }
 
-  bool enterSafeMode();
-  bool tryEnterUnsafeMode();
-  bool enterUnsafeMode();
+  bool EnterSafeMode();
+  bool TryEnterUnsafeMode();
+  bool EnterUnsafeMode();
 
   void poll();
-  GCState getGCState(memory_order order);
-  GCState setGCState(GCState state, memory_order order);
+  GCState GetGCState(memory_order order);
+  GCState SetGCState(GCState state, memory_order order);
 
+  // Allocates a metadata block
   BlockIndex AllocBlock();
   void FreeBlock(BlockIndex idx);
-  bool ownsAddress(uptr addr);
-  bool ownsAddress(void *addr);
+  bool OwnsAddress(uptr addr);
+  bool OwnsAddress(void *addr);
 
 private:
   friend class BsanThreadContext;
@@ -218,11 +214,11 @@ struct ScopedThreadLock {
 // blocked, then this is a no-op.
 struct BlockGC {
   BlockGC() : thread_(CurrentThread()) {
-    entered_ = thread_ && thread_->enterUnsafeMode();
+    entered_ = thread_ && thread_->EnterUnsafeMode();
   }
   ~BlockGC() {
     if (entered_)
-      thread_->enterSafeMode();
+      thread_->EnterSafeMode();
   }
 
 private:
@@ -235,11 +231,11 @@ private:
 // allowed to run, then this is a no-op.
 struct AllowGC {
   AllowGC() : thread_(CurrentThread()) {
-    entered_ = thread_ && thread_->enterSafeMode();
+    entered_ = thread_ && thread_->EnterSafeMode();
   }
   ~AllowGC() {
     if (entered_)
-      thread_->enterUnsafeMode();
+      thread_->EnterUnsafeMode();
   }
 
 private:

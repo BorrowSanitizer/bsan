@@ -18,12 +18,12 @@ namespace __bsan {
 
 struct ShadowedMetadata {
 public:
-  bool containsProvenance();
-  void setContainsProvenance(bool value);
+  bool ContainsProvenance();
+  void SetContainsProvenance(bool value);
   uptr requested_size = 0;
 
 private:
-  atomic_uint8_t rc{0};
+  atomic_uint8_t rc_{0};
 };
 
 // Parameters for the primary allocator that replaces

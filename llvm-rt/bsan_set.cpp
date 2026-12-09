@@ -11,13 +11,13 @@
 
 namespace __bsan {
 
-uptr BorTagSet::LowerBound(BorTag Tag) const {
+uptr BorTagSet::LowerBound(BorTag tag) const {
   // Binary search over the elements of the array
   uptr lo = 0;
   uptr hi = size();
   while (lo < hi) {
     uptr mid = lo + (hi - lo) / 2;
-    if ((*this)[mid] < Tag) {
+    if ((*this)[mid] < tag) {
       lo = mid + 1;
     } else {
       hi = mid;
@@ -26,12 +26,12 @@ uptr BorTagSet::LowerBound(BorTag Tag) const {
   return lo;
 }
 
-bool BorTagSet::contains(BorTag tag) const {
+bool BorTagSet::Contains(BorTag tag) const {
   uptr i = LowerBound(tag);
   return i < size() && (*this)[i] == tag;
 }
 
-void BorTagSet::insert(BorTag tag) {
+void BorTagSet::Insert(BorTag tag) {
   uptr i = LowerBound(tag);
 
   if (i < size() && (*this)[i] == tag)
@@ -47,7 +47,7 @@ void BorTagSet::insert(BorTag tag) {
   (*this)[i] = tag;
 }
 
-void BorTagSet::erase(BorTag tag) {
+void BorTagSet::Erase(BorTag tag) {
   uptr i = LowerBound(tag);
   if (i >= size() || (*this)[i] != tag) {
     return;
@@ -69,7 +69,7 @@ void BorTagSet::EnsureCapacity(uptr req_size) {
 
     BorTag *p = (BorTag *)InternalAlloc(capacity * sizeof(BorTag));
     internal_memcpy(p, data(), size_ * sizeof(BorTag));
-    if (!isInline())
+    if (!IsInline())
       InternalFree(heap_);
 
     heap_ = p;
@@ -78,37 +78,37 @@ void BorTagSet::EnsureCapacity(uptr req_size) {
   size_ = req_size;
 }
 
-void ProvenanceSet::insert(BlockIndex idx) {
+void ProvenanceSet::Insert(BlockIndex idx) {
   if (!set_.contains(idx)) {
     set_[idx] = BorTagSet();
   }
 }
 
-void ProvenanceSet::insert(Provenance prov) {
-  if (CONCRETE(prov.tag)) {
-    set_[BLOCK_IDX(prov.block)].insert(prov.tag);
+void ProvenanceSet::Insert(Provenance prov) {
+  if (IsConcrete(prov.tag())) {
+    set_[prov.idx()].Insert(prov.tag());
   }
 }
 
-void ProvenanceSet::clear() {
-  set_.forEach([](DenseMap<BlockIndex, BorTagSet>::value_type &KV) {
-    KV.second.clear();
+void ProvenanceSet::Clear() {
+  set_.forEach([](DenseMap<u32, BorTagSet>::value_type &kv) {
+    kv.second.Clear();
     return true;
   });
 }
 
-bool ProvenanceSet::contains(BlockIndex idx) { return find(idx) != nullptr; }
+bool ProvenanceSet::Contains(BlockIndex idx) { return Find(idx) != nullptr; }
 
-bool ProvenanceSet::contains(Provenance prov) {
-  if (auto *tags = find(BLOCK_IDX(prov.block))) {
-    return tags->contains(prov.tag);
+bool ProvenanceSet::Contains(Provenance prov) {
+  if (auto *tags = Find(prov.idx())) {
+    return tags->Contains(prov.tag());
   }
   return false;
 }
 
 ProvenanceSet::~ProvenanceSet() {
-  set_.forEach([](DenseMap<BlockIndex, BorTagSet>::value_type &KV) {
-    KV.second.reset();
+  set_.forEach([](DenseMap<u32, BorTagSet>::value_type &kv) {
+    kv.second.Reset();
     return true;
   });
 }

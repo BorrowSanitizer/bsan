@@ -18,32 +18,30 @@
 
 namespace __bsan {
 
-static pthread_key_t TSD_KEY;
-static bool TSD_KEY_INITED = false;
+static pthread_key_t tsd_key;
+static bool tsd_key_inited = false;
 THREADLOCAL void *tsd_cache = nullptr;
 
 void TSDSet(void *t) {
   // Make sure that `Destroy` gets called at the end.
-  CHECK(TSD_KEY_INITED);
-  pthread_setspecific(TSD_KEY, t);
+  CHECK(tsd_key_inited);
+  pthread_setspecific(tsd_key, t);
   tsd_cache = t;
 }
 
 void *TSDGet() {
-  if (tsd_cache) {
+  if (tsd_cache)
     return tsd_cache;
-  } else {
-    // Make sure that `Destroy` gets called at the end.
-    CHECK(TSD_KEY_INITED);
-    return pthread_getspecific(TSD_KEY);
-  }
+  // Make sure that `Destroy` gets called at the end.
+  CHECK(tsd_key_inited);
+  return pthread_getspecific(tsd_key);
 }
 
 void PlatformTSDDtor(void *tsd) {
   BsanThreadContext *context = (BsanThreadContext *)tsd;
   if (context->destructor_iterations > 1) {
     context->destructor_iterations--;
-    CHECK_EQ(0, pthread_setspecific(TSD_KEY, tsd));
+    CHECK_EQ(0, pthread_setspecific(tsd_key, tsd));
     return;
   }
   BlockSignals();
@@ -52,9 +50,9 @@ void PlatformTSDDtor(void *tsd) {
 }
 
 void InitializeTSD(void (*destructor)(void *tsd)) {
-  CHECK(!TSD_KEY_INITED);
-  TSD_KEY_INITED = true;
-  CHECK_EQ(0, pthread_key_create(&TSD_KEY, destructor));
+  CHECK(!tsd_key_inited);
+  tsd_key_inited = true;
+  CHECK_EQ(0, pthread_key_create(&tsd_key, destructor));
 }
 
 void InitMembarrier() {

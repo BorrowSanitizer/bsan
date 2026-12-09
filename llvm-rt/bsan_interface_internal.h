@@ -9,8 +9,12 @@
 #ifndef BSAN_INTERFACE_INTERNAL_H
 #define BSAN_INTERFACE_INTERNAL_H
 
+#include "bsan.h"
 #include "sanitizer_common/sanitizer_internal_defs.h"
+
 using namespace __sanitizer;
+using __bsan::Provenance;
+using __bsan::Span;
 
 // Private BorrowSanitizer interface
 extern "C" {
@@ -33,13 +37,13 @@ SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_shadow_clear(void *dest, uptr size);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_rc_dec(BorTag Tag, Block *Info, void *DestShadow);
+void __bsan_rc_dec(BorTag tag, Block *info, void *dest_shadow);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_expose_prov(BorTag bor_tag, Block *alloc_info);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_rc_inc(BorTag Tag, Block *Info, void *DestShadow);
+void __bsan_rc_inc(BorTag tag, Block *info, void *dest_shadow);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 u32 __bsan_symbolize_pc(uptr pc, char *file_buf, uptr file_buf_len, u32 *line,
@@ -49,7 +53,7 @@ SANITIZER_INTERFACE_ATTRIBUTE
 uptr __bsan_read_file(const char *path, char **file_buf, uptr *file_buf_len);
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_dealloc(void *ptr, BorTag bor_tag, Block *alloc_info, Span pc);
+bool __bsan_dealloc(void *ptr, Provenance prov, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_read(void *ptr, uptr access_size, BorTag bor_tag,
@@ -81,15 +85,15 @@ enum class PruneResult : int {
   Retain = 2,
 };
 
-// Prunes a list of nodes from a tree that correspond to the tags in the list.
-// Returns an `EjectStatus`, indicating if the allocation metadata object
-// can be reclaimed.
+// Prunes a list of nodes from a tree that correspond to the tags in the
+// list. Returns an `EjectStatus`, indicating if the allocation metadata
+// object can be reclaimed.
 SANITIZER_WEAK_ATTRIBUTE
-PruneResult __bsan_prune(Block *Info, BorTag *tags, uptr len);
+PruneResult __bsan_prune(Block *info, BorTag *tags, uptr len);
 
 // Clears the contents of a block, so that it can be freed by the allocator;
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_eject(Block *Info);
+void __bsan_eject(Block *info);
 
 } // extern "C"
 
