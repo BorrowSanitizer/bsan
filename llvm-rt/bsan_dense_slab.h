@@ -51,7 +51,6 @@ public:
   static_assert((kRegionStart & (kSegmentSize - 1)) == 0,
                 "the region must be segment-aligned");
 
-
   class BlockIndex {
   public:
     constexpr BlockIndex() : idx_(0) {}
@@ -70,6 +69,7 @@ public:
     constexpr operator u32() const { return idx_; }
     constexpr bool operator==(BlockIndex o) const { return idx_ == o.idx_; }
     constexpr bool operator!=(BlockIndex o) const { return idx_ != o.idx_; }
+
   private:
     u32 idx_;
   };
@@ -108,7 +108,7 @@ public:
   }
 
   void Free(Cache *c, BlockIndex idx) {
-    if(!idx)
+    if (!idx)
       return;
     if (c->pos_ == Cache::kSize)
       Drain(c);

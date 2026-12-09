@@ -44,7 +44,6 @@ struct MappingDesc {
   const char *name;
 };
 
-
 #if SANITIZER_LINUX && defined(__aarch64__)
 // The mapping assumes 48-bit VMA. AArch64 maps:
 // - 0x0000000000000-0x0100000000000: 39/42/48-bits program own segments
