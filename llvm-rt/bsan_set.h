@@ -113,11 +113,18 @@ public:
 
   void Clear();
 
+  // The number of distinct allocations in the set.
+  uptr NumBlocks() const { return set_.size(); }
+
+  // Ensures the set can hold `num_blocks` allocations without rehashing.
+  void Reserve(uptr num_blocks) { set_.reserve(num_blocks); }
+
   void Swap(ProvenanceSet &other) { set_.swap(other.set_); }
 
   // Removes all entries from the set, after executing the
   // given callback for each allocation.
   void TakeFrom(ProvenanceSet &other) {
+    Reserve(NumBlocks() + other.NumBlocks());
     other.Drain([&](u32 idx, BorTagSet &tags) {
       BorTagSet &dest = set_[idx];
       tags.ForEach([&](BorTag tag) { dest.Insert(tag); });
