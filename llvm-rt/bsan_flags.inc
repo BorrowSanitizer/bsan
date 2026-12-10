@@ -9,7 +9,7 @@ BSAN_FLAG(bool, node_debug_info, true,
           "Enable node-level diagnostics from the tree.")
 BSAN_FLAG(uptr, stacktrace_max_len, 3,
           "Maximum number of frames captured for BorrowSanitizer stack traces.")
-BSAN_FLAG(uptr, visits_per_gc, 150000,
+BSAN_FLAG(uptr, visits_per_gc, 10000,
           "Trigger a garbage collection request once any single thread has"
           "visited this many tree nodes. 0 disables the garbage collector.")
 BSAN_FLAG(bool, wildcard, false,
