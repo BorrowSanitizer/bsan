@@ -97,6 +97,10 @@ void GlobalContext::AcquireProvenance(ProvenanceSet &source) {
 }
 
 void GlobalContext::MergeZeroCounts(ProvenanceSet *snap, ProvenanceSet &zct) {
+  // This over-reserves by the number of entries that stay in the ZCT,
+  // but avoids compounding collisions.
+  GlobalCtx()->pending_.Reserve(GlobalCtx()->pending_.NumBlocks() +
+                                zct.NumBlocks());
   zct.RetainIf([&](Provenance prov) -> bool {
     if (snap->Contains(prov)) {
       return true;
@@ -176,6 +180,7 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
 
 void GlobalContext::CollectGarbage(ProvenanceSet *snap) {
   ProvenanceSet still_pending;
+  still_pending.Reserve(pending_.NumBlocks());
   pending_.Drain([&](BlockIndex index, BorTagSet &tags) {
     Block *info = index.block();
     tags.ForEach([&](BorTag tag) {
