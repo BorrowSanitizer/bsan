@@ -54,9 +54,9 @@ struct ProvenanceSlot {
 
   // Stores a tag that already carries its shift, such as one copied
   // directly from shadow memory. The new value's reference count is
-  // incremented before the old one's is decremented, in case they refer to
-  // the same allocation.
-  void StoreRaw(BorTag tag, Block *block) {
+  // incremented before the old reference count is decremented in case
+  // they refer to the same allocation.
+  void StoreRaw(uptr tag, Block *block) {
     BorTag old_tag = raw_tag();
     if (tag != 0)
       __bsan_rc_inc(tag, block, tag_addr_);
@@ -74,7 +74,7 @@ struct ProvenanceSlot {
   uptr shift() const { return SHIFT_OF(*tag_addr_); }
 
   // The tag stored in this slot, including its shift.
-  BorTag raw_tag() const { return *tag_addr_; }
+  uptr raw_tag() const { return *tag_addr_; }
 
   BorTag *tag_addr() const { return tag_addr_; }
   Block **block_addr() const { return block_addr_; }
@@ -112,8 +112,6 @@ struct ShadowRange {
 
   private:
     friend struct ShadowRange;
-    // `step` is added to the cursor on each increment: 1 to move forward,
-    // or -1 (wrapping) to move backward.
     Iterator(uptr begin, uptr cursor, uptr step)
         : begin_(begin), tag_start_((BorTag *)MEM_TO_SHADOW(begin)),
           block_start_((Block **)MEM_TO_ORIGIN(begin)), cursor_(cursor),
@@ -126,8 +124,8 @@ struct ShadowRange {
     uptr step_;
   };
 
+  // Every slot within the range [begin, end).
   static ShadowRange Between(uptr begin, uptr end) {
-    end = RoundUpTo(kMinProvAlignment);
     return ShadowRange(begin, begin < end ? end - begin : 0);
   }
 
