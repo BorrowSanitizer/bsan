@@ -53,10 +53,18 @@ static constexpr u64 kBorTagStride = 1 << 3;
 // bits of the shift to accurately read its value.
 static constexpr u64 kBorTagOffsetMask = (kBorTagStride - 1);
 
-// Removes the slot offset from a tag that was loaded from shadow memory.
-static constexpr BorTag StripTagOffset(BorTag tag) {
-  return tag & ~kBorTagOffsetMask;
-}
+// Tags in shadow memory carry a "shift" in their low bits: the offset of
+// the pointer's first byte within its slot. The same mask also splits an
+// application address into its slot and its offset within that slot.
+
+// Removes the shift from `val`. For a tag loaded from shadow memory, this
+// yields the borrow tag; for an address, the start of its slot.
+#define RM_SHIFT(val) ((uptr)(val) & ~kBorTagOffsetMask)
+
+// Returns the shift of `val`. For a tag loaded from shadow memory, this is
+// where its pointer begins within the slot; for an address, its offset
+// within its slot.
+#define SHIFT_OF(val) ((uptr)(val) & kBorTagOffsetMask)
 
 static_assert(kBorTagStride == kMinProvAlignment,
               "tag offset bits must cover every byte of a provenance slot");

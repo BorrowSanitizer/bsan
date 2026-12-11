@@ -643,7 +643,7 @@ bool __bsan_rc_inc_impl(Provenance prov);
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_rc_inc(BorTag tag, Block *info, void *dest_shadow) {
   // Tags read from shadow memory may carry a slot offset.
-  tag = StripTagOffset(tag);
+  tag = RM_SHIFT(tag);
   if (!IsConcrete(tag))
     return;
   uptr dest = SHADOW_TO_MEM(dest_shadow);
@@ -671,7 +671,7 @@ bool __bsan_rc_dec_impl(Provenance prov);
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_rc_dec(BorTag tag, Block *info, void *dest_shadow) {
   // Tags read from shadow memory may carry a slot offset.
-  tag = StripTagOffset(tag);
+  tag = RM_SHIFT(tag);
   if (!IsConcrete(tag))
     return;
   uptr dest = SHADOW_TO_MEM(dest_shadow);
@@ -696,7 +696,10 @@ void __bsan_shadow_clear_aligned(void *dest_shadow, void *dest_origin,
                                  uptr size) {
   if (!MEM_IS_SHADOW(dest_shadow))
     return;
-  ClearShadowAligned((uptr)dest_shadow, (uptr)dest_origin, size);
+  // The instrumentation pass only calls this for whole slots, so clearing
+  // the overlapping slots clears every slot in the range. The origin is
+  // recomputed from the application address, so `dest_origin` is unused.
+  ClearShadow((void *)SHADOW_TO_MEM(dest_shadow), size);
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE

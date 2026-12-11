@@ -130,8 +130,8 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
         // two different ranges of the stack that we need to consider:
         // The range [sp, top) includes all values within the shadow of
         // live stack allocations. These must be read and then left untouched.
-        for (auto prov : thread->ShadowStack(sp)) {
-          snap->Insert(prov);
+        for (auto granule : thread->ShadowStack(sp)) {
+          snap->Insert(granule.Load());
         }
 
         // The next range is [bottom, sp). These values are below the
