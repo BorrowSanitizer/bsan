@@ -127,7 +127,7 @@ public:
 
   void poll();
   GCState GetGCState(memory_order order);
-  GCState SetGCState(GCState state, memory_order order);
+  void SetGCState(GCState state, memory_order order);
 
   // Allocates a metadata block
   BlockIndex AllocBlock();
