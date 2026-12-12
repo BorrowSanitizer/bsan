@@ -5,16 +5,16 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
-cc = "1.12.0"
+cc = "1.13.0"
 clap = { version = "4.6.10", features = ["derive"] }
 cmake = "0.1.58"
 path_macro = "1.0.0"
 rustc_version = "0.4.1"
 semver = "1.0.28"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 strum = { version = "0.28.0", features = ["derive"] }
 tar = "0.4.46"
 toml = "1.2.3"
-which = "8.0.6"
+which = "8.0.7"
 xshell = "0.2.7"
 xz2 = "0.1.7"
