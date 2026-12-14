@@ -164,7 +164,7 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
       &snap);
 
   MergeZeroCounts(&snap, GlobalCtx()->global_zct_);
-  // Only one thread needs to reach `visits_per_gc` or `zct_entries_per_gc`
+  // Only one thread needs to reach `visits_per_gc` or `zct_inserts_per_gc`
   // so every thread's counters start over
   ForEachThread(
       threads,

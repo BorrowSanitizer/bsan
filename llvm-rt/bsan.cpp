@@ -159,7 +159,7 @@ void AcquireProvenance(Provenance prov) {
 
 // Asks the global context to run the garbage collector once this thread has
 // either reported at least `visits_per_gc` tree-node visits, or grown its
-// ZCT by at least `zct_entries_per_gc` entries, since the last
+// ZCT by at least `zct_inserts_per_gc` entries, since the last
 // collection. The visit count tracks the cost of tree traversals and ZCT
 // size acts as a fallback to absolute memory growth. The first thread to
 // reach either threshold restarts both intervals for all of them. Concurrent
@@ -170,7 +170,7 @@ static void MaybeRequestGC() {
   if (visit_interval == 0)
     return;
   if (__bsan_visits_since_gc < visit_interval) {
-    uptr zct_interval = flags()->zct_entries_per_gc;
+    uptr zct_interval = flags()->zct_inserts_per_gc;
     if (zct_interval == 0)
       return;
     BsanThread *thread = CurrentThread();
