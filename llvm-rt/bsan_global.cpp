@@ -164,11 +164,11 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
       &snap);
 
   MergeZeroCounts(&snap, GlobalCtx()->global_zct_);
-  // Only one thread needs to reach `visits_per_gc` to get us here, so every
-  // thread's counter starts over from the collection we are about to perform.
+  // Only one thread needs to reach `visits_per_gc` or `zct_entries_per_gc`
+  // so every thread's counters start over
   ForEachThread(
       threads,
-      [](BsanThread *thread, ProvenanceSet *) { thread->ResetVisitCount(); },
+      [](BsanThread *thread, ProvenanceSet *) { thread->ResetGCCounters(); },
       &snap);
   // Prune all unreachable nodes, destroying
   // allocations that have had their trees fully pruned.

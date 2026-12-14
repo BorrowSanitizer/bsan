@@ -35,7 +35,7 @@ public:
   BorTag *data() { return IsInline() ? inline_ : heap_; }
   uptr size() const { return size_; }
 
-  void Insert(BorTag tag);
+  bool Insert(BorTag tag);
   void Erase(BorTag tag);
   bool Contains(BorTag tag) const;
 
@@ -105,7 +105,9 @@ public:
   ProvenanceSet(const ProvenanceSet &) = delete;
   ProvenanceSet &operator=(const ProvenanceSet &) = delete;
 
-  void Insert(Provenance prov);
+  // Returns true if the provenance value was not already present. Wildcard
+  // provenance is never inserted, so it returns false.
+  bool Insert(Provenance prov);
   void Insert(BlockIndex idx);
 
   bool Contains(Provenance prov);

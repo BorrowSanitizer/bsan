@@ -108,18 +108,23 @@ public:
   void PublishStackPointer(memory_order order);
   uptr GetStackPointer(memory_order order);
 
-  // Zeroes this thread's tree-node visit counter. This writes to another
-  // thread's thread-local storage, so it can only be called when the world
-  // has been stopped.
-  void ResetVisitCount() {
+  // Restarts this thread's GC triggers by zeroing its tree-node visit counter
+  // and its count of ZCT insertions. This writes to another thread's TLS
+  // so it can only be called when the world has been stopped.
+  void ResetGCCounters() {
     if (visits_ptr_)
       *visits_ptr_ = 0;
+    zct_inserts_since_gc_ = 0;
   }
+
+  uptr ZctGrowthSinceGC() const { return zct_inserts_since_gc_; }
 
   AllocatorCache *allocator_cache() { return &allocator_cache_; }
   RustAllocatorCache *rust_allocator_cache() { return &rust_allocator_cache_; }
 
-  void AcquireProvenance(Provenance prov) { zct_.Insert(prov); }
+  void AcquireProvenance(Provenance prov) {
+    zct_inserts_since_gc_ += zct_.Insert(prov);
+  }
 
   bool EnterSafeMode();
   bool TryEnterUnsafeMode();
@@ -186,6 +191,8 @@ private:
   // (`__bsan_visits_since_gc`), so that the GC can reset it
   // when it stops the world.
   uptr *visits_ptr_;
+  // The number of new entries inserted into `zct_` since the last collection.
+  uptr zct_inserts_since_gc_ = 0;
   atomic_uint32_t gc_state_{kSafe};
 
   char start_data_[];

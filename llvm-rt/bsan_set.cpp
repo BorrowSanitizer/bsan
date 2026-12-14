@@ -31,11 +31,11 @@ bool BorTagSet::Contains(BorTag tag) const {
   return i < size() && (*this)[i] == tag;
 }
 
-void BorTagSet::Insert(BorTag tag) {
+bool BorTagSet::Insert(BorTag tag) {
   uptr i = LowerBound(tag);
 
   if (i < size() && (*this)[i] == tag)
-    return;
+    return false;
 
   EnsureCapacity(size() + 1);
 
@@ -45,6 +45,7 @@ void BorTagSet::Insert(BorTag tag) {
     (*this)[j] = (*this)[j - 1];
   }
   (*this)[i] = tag;
+  return true;
 }
 
 void BorTagSet::Erase(BorTag tag) {
@@ -84,10 +85,10 @@ void ProvenanceSet::Insert(BlockIndex idx) {
   }
 }
 
-void ProvenanceSet::Insert(Provenance prov) {
-  if (IsConcrete(prov.tag())) {
-    set_[prov.idx()].Insert(prov.tag());
-  }
+bool ProvenanceSet::Insert(Provenance prov) {
+  if (!IsConcrete(prov.tag()))
+    return false;
+  return set_[prov.idx()].Insert(prov.tag());
 }
 
 void ProvenanceSet::Clear() {
