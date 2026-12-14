@@ -82,6 +82,12 @@ static cl::opt<bool> ClHandleAsmConservative(
              "outputs to wildcard Provenance"),
     cl::Hidden, cl::init(true));
 
+static cl::opt<bool>
+    ClAvoidBlockingDuringAsm("bsan-asm-avoid-blocking",
+                             cl::desc("Enter \"GC-safe\" mode during inline "
+                                      "assembly operations with side-effects."),
+                             cl::Hidden, cl::init(true));
+
 static cl::opt<bool> ClInstrumentVariadics(
     "bsan-variadics", cl::desc("Instrument functions with variadic arguments."),
     cl::Hidden, cl::init(true));
@@ -353,6 +359,11 @@ private:
 
   /// Thread-local variable containing the shadow stack pointer.
   Value *ProvStackTLS = nullptr;
+
+  // If we should conservatively guard against blocking the GC
+  // from running during inline assembly, which may invoke
+  // a system call.
+  bool AsmAllowGC;
 
   /// Thread local variable containing the boundary marker.
   Value *MarkerTLS = nullptr;
@@ -2128,6 +2139,9 @@ private:
     }
 
     if (CB.isInlineAsm()) {
+      if (ClAvoidBlockingDuringAsm &&
+          mayBlock(cast<InlineAsm>(CB.getCalledOperand())))
+        allowGCDuringCall(CB);
       if (ClHandleAsmConservative)
         visitAsmInstruction(CB);
       return;
@@ -2392,6 +2406,34 @@ private:
       Provenance Prov = RetDest.load(BS, After, Elems);
       ProvMap.setProvenance({&CB, Idx}, Prov);
     }
+  }
+
+  // Inline assembly might invoke a system call, which
+  // could block or otherwise suspend execution. We need to
+  // ensure that this does not block the GC from running, or
+  // else execution might be paused indefinitely as we wait
+  // for a blocked thread when stopping the world. This function
+  // returns true, conservatively, if a function has side-effects
+  // that suggest it could be capable of blocking execution. This
+  // skips compiler barriers, which would have side-effects without
+  // any content.
+  static bool mayBlock(InlineAsm *IA) {
+    return (IA->hasSideEffects() ||
+            // compiler-barriers
+            IA->getConstraintString().contains("~{memory}")) &&
+           !StringRef(IA->getAsmString()).trim().empty();
+  }
+
+  void allowGCDuringCall(CallBase &CB) {
+    IRBuilder<> IRB(&CB);
+    IRB.CreateCall(BS.BsanFuncExitGCUnsafe, {IRB.getTrue()});
+    if (!CB.isTerminator()) {
+      IRBuilder<>(CB.getNextNode()).CreateCall(BS.BsanFuncEnterGCUnsafe, {});
+      return;
+    }
+    for (BasicBlock *Succ : successors(&CB))
+      IRBuilder<>(Succ, Succ->getFirstInsertionPt())
+          .CreateCall(BS.BsanFuncEnterGCUnsafe, {});
   }
 
   void visitAsmInstruction(CallBase &CB) {
@@ -3549,6 +3591,12 @@ bool BorrowSanitizer::instrumentFunction(Function &F,
   }
 
   if (F.hasFnAttribute(Attribute::DisableSanitizerInstrumentation)) {
+    return false;
+  }
+
+  // A naked function's body reads its arguments from registers and the stack
+  // directly, so any call that we insert would clobber them.
+  if (F.hasFnAttribute(Attribute::Naked)) {
     return false;
   }
 

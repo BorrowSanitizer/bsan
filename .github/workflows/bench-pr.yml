@@ -19,7 +19,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: 
       - bsan-rt/**
-      - bsan-pass/**
+      - llvm-rt/**
+      - llvm-pass/**
 permissions:
   # To start bench-branch.yml.
   actions: write

@@ -16,9 +16,6 @@
 using namespace __sanitizer;
 using namespace __bsan;
 
-// Threads have a particular lifecycle. First, we create a new
-// `BsanThread` object. Then, we register this object within the
-// `ThreadRegistry`.
 namespace __bsan {
 
 void BsanThreadContext::OnCreated(void *arg) {
@@ -32,9 +29,6 @@ void BsanThreadContext::OnFinished() {
   // Any thread-local state that involves the GC must be handled
   // within this function.
   if (thread) {
-    // We know that the GC is not running here, because we
-    // have locked the thread registry, which is a prerequisite
-    // for the GC.
     GlobalCtx()->AcquireProvenance(thread->zct_);
   }
   thread = nullptr;
@@ -53,8 +47,7 @@ static ThreadContextBase *GetBsanThreadContext(u32 tid) {
 
 static void InitThreads() {
   static bool initialized;
-  // Don't worry about thread_safety - this should be called when there is
-  // a single thread.
+  // This should be called when there is a single thread.
   if (LIKELY(initialized))
     return;
   // Never reuse BSan threads: we store pointer to BsanThreadContext
@@ -168,16 +161,15 @@ void BsanThread::Init() {
 }
 
 bool BsanThread::EnterSafeMode() {
-  PublishStackPointer(memory_order_relaxed);
-  return SetGCState(GCState::kSafe, memory_order_release) == GCState::kUnsafe;
-}
-
-bool BsanThread::TryEnterUnsafeMode() {
-  SetGCState(kUnsafe, memory_order_relaxed);
-  atomic_signal_fence(memory_order_seq_cst);
-  // Anything that moves us back into unsafe mode needs an acquire load
-  // to ensure that we are ordered after the GC restarts the world.
-  return GetGCTrigger(memory_order_acquire) == 0;
+  auto prev_state = GetGCState(memory_order_relaxed);
+  bool was_unsafe = prev_state == GCState::kUnsafe;
+  // We need to update our stack pointer if we are entering
+  // safe mode, so that the GC can accurately observe its
+  // value.
+  if (was_unsafe)
+    PublishStackPointer(memory_order_relaxed);
+  SetGCState(GCState::kSafe, memory_order_release);
+  return was_unsafe;
 }
 
 void BsanThread::poll() {
@@ -186,14 +178,39 @@ void BsanThread::poll() {
   // signal handler, then we'll be kicked out of the waiting state
   // back into the unsafe state, which is an invalid transition.
   // Only the GC is allowed to move threads out of waiting.
-  PublishStackPointer(memory_order_relaxed);
   do {
     SetGCState(GCState::kWaiting, memory_order_release);
-    atomic_signal_fence(memory_order_seq_cst);
-    if (GetGCTrigger(memory_order_relaxed)) {
-      FutexWait(&__bsan_gc_trigger, 1);
-    }
+    // We rely on `FutexWait` to return without suspending
+    // the current thread if the trigger is false.
+    FutexWait(&__bsan_gc_trigger, 1);
   } while (!TryEnterUnsafeMode());
+}
+
+// Returns true if this thread successfully transitioned to
+// unsafe mode, and can return to executing. If false, then
+// this thread must poll again until the GC is finished.
+bool BsanThread::TryEnterUnsafeMode() {
+  // The `membarrier` issued by the collector in "Step 1"
+  // allows us to use a relaxed ordering for this operation.
+  // This is the classic, asymmetric Dekker synchronization
+  // pattern. The GC stores the trigger and reads our state,
+  // and we do the reverse. This operation is executed
+  // frequently, when threads enter and exit uninstrumented
+  // operations. The membarrier allows us to use weaker orderings
+  // (relaxed, then acquire, without a hardware fence) on this fast
+  // path in exchange for an expensive `membarrier` during infrequent
+  // GC runs.
+  SetGCState(kUnsafe, memory_order_relaxed);
+  // This fence is a no-op at runtime. It prevents the
+  // compiler from ordering `SetGCState` after `GetGCTrigger`
+  // below.
+  atomic_signal_fence(memory_order_seq_cst);
+  // We need to use an acquire load here to
+  // return to unsafe mode. This is paired with the release
+  // store made by the collector in "Step 3", and ensures
+  // that we will observe any changes that the collector made
+  // to our thread-local state.
+  return !GetGCTrigger(memory_order_acquire);
 }
 
 bool BsanThread::EnterUnsafeMode() {
@@ -234,10 +251,8 @@ GCState BsanThread::GetGCState(memory_order order) {
   return (GCState)atomic_load(&gc_state_, order);
 }
 
-GCState BsanThread::SetGCState(GCState state, memory_order order) {
-  auto prev_state = (GCState)atomic_load(&gc_state_, memory_order_relaxed);
+void BsanThread::SetGCState(GCState state, memory_order order) {
   atomic_store(&gc_state_, state, order);
-  return prev_state;
 }
 
 void BsanThread::TSDDtor(void *tsd) {

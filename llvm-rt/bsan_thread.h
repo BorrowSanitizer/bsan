@@ -94,7 +94,9 @@ public:
   // Returns the shadow memory for the live region of this thread's "real"
   // stack, from the given stack pointer up to the top of the stack.
   // This can only be called when the world has been stopped.
-  ShadowRange ShadowStack(uptr sp) const { return ShadowRange(sp, stack_top_); }
+  ShadowRange ShadowStack(uptr sp) const {
+    return ShadowRange::Between(sp, stack_top_);
+  }
 
   // Zeroes the shadow memory for the dead region of this thread's "real"
   // stack, from the bottom of the stack up to the given stack pointer.
@@ -125,7 +127,7 @@ public:
 
   void poll();
   GCState GetGCState(memory_order order);
-  GCState SetGCState(GCState state, memory_order order);
+  void SetGCState(GCState state, memory_order order);
 
   // Allocates a metadata block
   BlockIndex AllocBlock();

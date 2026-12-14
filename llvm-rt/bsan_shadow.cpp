@@ -11,12 +11,13 @@
 #include "bsan_interface_internal.h"
 #include "sanitizer_common/sanitizer_common.h"
 #include "sanitizer_common/sanitizer_posix.h"
+
 #if SANITIZER_LINUX
 #include <sys/mman.h>
 #include <sys/personality.h>
 #endif
 
-// TODO: CheckMemoryLayout is based on msan.
+// TODO: CheckMemoryLayout is based on MSAN.
 // Consider refactoring these into a shared implementation.
 static void CheckMemoryLayout() {
   uptr prev_end = 0;
@@ -49,7 +50,7 @@ static void CheckMemoryLayout() {
   }
 }
 
-// TODO: CheckMemoryRangeAvailability is based on msan.
+// TODO: CheckMemoryRangeAvailability is based on MSAN.
 // Consider refactoring these into a shared implementation.
 static bool CheckMemoryRangeAvailability(uptr beg, uptr size, bool verbose,
                                          const char *name) {
@@ -70,8 +71,8 @@ static bool ProtectMemoryRange(uptr beg, uptr size, const char *name) {
   if (size > 0) {
     void *addr = MmapFixedNoAccess(beg, size, name);
     if (beg == 0 && addr) {
-      // Depending on the kernel configuration, we may not be able to protect
-      // the page at address zero.
+      // Depending on the kernel configuration, we may not
+      // be able to protect the page at address zero.
       uptr gap = 16 * GetPageSizeCached();
       beg += gap;
       size -= gap;
@@ -223,72 +224,29 @@ bool InitShadowWithReExec() {
   return InitShadow(init_origins, false);
 }
 
-// Returns the address of the provenance slot that contains `addr`.
-ALWAYS_INLINE static uptr SlotOf(uptr addr) {
-  return addr & ~(kMinProvAlignment - 1);
-}
-
-// Returns the byte offset of `addr` within its provenance slot.
-ALWAYS_INLINE static uptr AlignRemOf(uptr addr) {
-  return addr & (kMinProvAlignment - 1);
-}
-
-ALWAYS_INLINE static BorTag *SlotTag(uptr slot) {
-  return reinterpret_cast<BorTag *>(MEM_TO_SHADOW(slot));
-}
-
-ALWAYS_INLINE static Block **SlotBlock(uptr slot) {
-  return reinterpret_cast<Block **>(MEM_TO_ORIGIN(slot));
-}
-
-// Overwrites the provenance stored at `tag_ptr` and `block_ptr`, adjusting
-// reference counts. The source count is incremented before the destination
-// count is decremented, in case they refer to the same allocation.
-ALWAYS_INLINE static void StoreProvenance(BorTag *tag_ptr, Block **block_ptr,
-                                          BorTag tag, Block *block) {
-  BorTag old_tag = *tag_ptr;
-  if (tag != 0)
-    __bsan_rc_inc(tag, block, tag_ptr);
-  if (old_tag != 0)
-    __bsan_rc_dec(old_tag, *block_ptr, tag_ptr);
-  *tag_ptr = tag;
-  if (tag != 0)
-    *block_ptr = block;
-}
-
 // Clears the provenance in `slot` if its pointer overlaps [dst, dst + size).
-ALWAYS_INLINE static void ClearIfOverlapping(uptr slot, uptr dst, uptr size) {
-  BorTag tag = *SlotTag(slot);
-  if (tag == 0)
+ALWAYS_INLINE static void ClearIfOverlapping(ProvenanceSlot slot, uptr dst,
+                                             uptr size) {
+  if (slot.raw_tag() == 0)
     return;
-  uptr start = slot + (tag & kBorTagOffsetMask);
+  uptr start = slot.addr() + slot.shift();
   if (start < dst + size && start + kMinProvAlignment > dst)
-    StoreProvenance(SlotTag(slot), SlotBlock(slot), 0, nullptr);
+    slot.Clear();
 }
 
-// Returns the address of the pointer stored in `slot` if it is not omnivalid
-// and it begins within [lo, hi). Otherwise, returns 0.
-ALWAYS_INLINE static uptr PointerWithin(uptr slot, uptr lo, uptr hi) {
-  BorTag tag = *SlotTag(slot);
-  if (StripTagOffset(tag) == kOmnivalidTag)
-    return 0;
-  uptr start = slot + (tag & kBorTagOffsetMask);
-  return lo <= start && start < hi ? start : 0;
-}
-
-// Computes the new value of the destination slot `slot` after copying `size`
-// bytes from `src` to `dst`. A pointer is copied into `slot` if all of its
-// bytes lie within the source range and it lands within `slot`. Otherwise,
-// `slot` is cleared if its pointer was overwritten.
-//
-// `kAligned` must be true only if `src_start_addr` and `dest_start_addr` have
-// the same offset within their slots.
+// Copies provenance into the destination slot, `dest_slot`, from its
+// corresponding slot within the source range. If `kAligned` is true,
+// then the source and destination ranges must have the same alignment.
+// Otherwise, one of two source slots could correspond to the destination
+// slot, depending on the alignment of any pointer stored within that range.
 template <bool kAligned>
-ALWAYS_INLINE static void TransferSlot(uptr slot, uptr dest_start_addr,
+ALWAYS_INLINE static void TransferSlot(ProvenanceSlot dest_slot,
+                                       uptr dest_start_addr,
                                        uptr src_start_addr, uptr size) {
+  DCHECK(kAligned || SHIFT_OF(dest_start_addr) != SHIFT_OF(src_start_addr));
   // Each slot in the destination corresponds
-  // to at most 8 bytes of the source: (0, 8]
-  uptr src_lo = (slot + src_start_addr) - dest_start_addr;
+  // to at most 8 bytes of the source.
+  uptr src_lo = (dest_slot.addr() + src_start_addr) - dest_start_addr;
 
   // The maximum address where we can transfer a slot.
   // For example, if we are copying 8 bytes, then we
@@ -302,42 +260,35 @@ ALWAYS_INLINE static void TransferSlot(uptr slot, uptr dest_start_addr,
     // aligned, `src_lo` is itself a slot, so a pointer
     // can only come from that one slot, and it keeps
     // its offset when it is copied.
-    src_ptr_addr = PointerWithin(src_lo, src_start_addr, src_max);
+    auto src_slot = ProvenanceSlot::FromAligned(src_lo);
+    src_ptr_addr = src_slot.ContainsPointerWithin(src_start_addr, src_max);
   } else {
     uptr src_hi = src_lo + kMinProvAlignment;
-
     // However, the first slot copied might be
     // before the start of the source address.
     // If our destination is unaligned, then our
     // slot will be positioned at `-align_rem`,
     // The inclusive lower bound of the source
     // range is either the low end above, or the
-    // start of the source range—whichever is greater.
+    // start of the source range—whichever is
+    // greater.
     uptr lo = Max(src_lo, src_start_addr);
-
     // The exclusive upper bound of the source
     // range being copied.
     uptr hi = Min(src_hi, src_max);
-
-    uptr lo_slot = SlotOf(lo);
-    uptr hi_slot = SlotOf(hi - 1);
-
     if (lo < hi) {
-      // Since the bounds span 8 bytes, a pointer could begin in
-      // either of two source slots.
-      src_ptr_addr = PointerWithin(lo_slot, lo, hi);
-      if (hi_slot != lo_slot) {
-        uptr other = PointerWithin(hi_slot, lo, hi);
-        // If this pointer could correspond to either slot,
-        // then we always take the provenance of the higher
-        // slot. This is because when we copy provenance, we
-        // clear the provenance of a pointers that overlaps with
-        // the high end of the range being copied, but we do not
-        // clear for the low end of the range. Mostly because this
-        // would add a constant overhead for aligned stores in main
-        // memory. So if two provenance values correspond to the same
-        // slot, we know that either they are both stale values, or
-        // the higher one is valid.
+      auto lo_slot = ProvenanceSlot::FromUnaligned(lo);
+      auto hi_slot = ProvenanceSlot::FromUnaligned(hi - 1);
+
+      // Since the bounds span 8 bytes, a pointer could
+      // begin in either of two source slots.
+      src_ptr_addr = lo_slot.ContainsPointerWithin(lo, hi);
+
+      if (hi_slot.addr() != lo_slot.addr()) {
+        uptr other = hi_slot.ContainsPointerWithin(lo, hi);
+        // If two provenance values correspond to the same slot, then
+        // either they are both stale values, or the higher one is valid,
+        // because we eagerly clear the high end of the range when copying.
         if (other)
           src_ptr_addr = other;
       }
@@ -345,82 +296,72 @@ ALWAYS_INLINE static void TransferSlot(uptr slot, uptr dest_start_addr,
   }
 
   if (src_ptr_addr) {
-    uptr from = SlotOf(src_ptr_addr);
     uptr to = src_ptr_addr + dest_start_addr - src_start_addr;
-    BorTag tag = StripTagOffset(*SlotTag(from)) | (to & kBorTagOffsetMask);
-    StoreProvenance(SlotTag(slot), SlotBlock(slot), tag, *SlotBlock(from));
+    Provenance prov = ProvenanceSlot::FromUnaligned(src_ptr_addr).Load();
+    dest_slot.Store(prov, SHIFT_OF(to));
   } else {
-    ClearIfOverlapping(slot, dest_start_addr, size);
+    ClearIfOverlapping(dest_slot, dest_start_addr, size);
   }
 }
 
-// Transfers provenance into every destination slot that overlaps
-// [dest_addr, dest_addr + size). Slots are visited in the same order as
-// `memmove`, so that overlapping source slots are read before they are
+// Transfers provenance into every destination slot that
+// overlaps `[dest_addr, dest_addr + size)`. Slots are
+// visited in the same order as `memmove`, so that
+// overlapping source slots are read before they are
 // overwritten.
 template <bool kAligned>
-static void TransferSlots(uptr dest_addr, uptr src_addr, uptr size) {
-  uptr first = SlotOf(dest_addr);
-  uptr last = SlotOf(dest_addr + size - 1);
-  if (dest_addr < src_addr) {
-    for (uptr slot = first; slot <= last; slot += kMinProvAlignment)
-      TransferSlot<kAligned>(slot, dest_addr, src_addr, size);
-  } else {
-    for (uptr slot = last + kMinProvAlignment; slot != first;)
-      TransferSlot<kAligned>(slot -= kMinProvAlignment, dest_addr, src_addr,
-                             size);
-  }
+static void TransferSlots(void *dest, const void *src, uptr size) {
+  uptr dest_addr = (uptr)dest;
+  uptr src_addr = (uptr)src;
+  ShadowRange range(dest_addr, size);
+  if (dest_addr >= src_addr)
+    range = range.Reversed();
+  for (ProvenanceSlot slot : range)
+    TransferSlot<kAligned>(slot, dest_addr, src_addr, size);
 }
 
 void JoinShadow(void *dest, const void *s_shadow, const void *s_origin,
                 uptr s_size) {
   // This operation relies on our instrumentation pass
   // to ensure that the source and size are aligned.
-  uptr d_aligned = SlotOf((uptr)dest);
-  BorTag *d_tags = SlotTag(d_aligned);
-  Block **d_blocks = SlotBlock(d_aligned);
-  const BorTag *s_tags = reinterpret_cast<const BorTag *>(s_shadow);
-  Block *const *s_blocks = reinterpret_cast<Block *const *>(s_origin);
-  for (uptr i = 0; i * kMinProvAlignment < s_size; i++)
-    StoreProvenance(&d_tags[i], &d_blocks[i], s_tags[i], s_blocks[i]);
+  uptr d_aligned = RM_SHIFT(dest);
+  auto *s_tags = reinterpret_cast<const BorTag *>(s_shadow);
+  auto *const *s_blocks = reinterpret_cast<Block *const *>(s_origin);
+  for (uptr i = 0; i * kMinProvAlignment < s_size; i++) {
+    ProvenanceSlot::FromAligned(d_aligned + i * kMinProvAlignment)
+        .StoreRaw(s_tags[i], s_blocks[i]);
+  }
 }
 
-// Copies provenance for `size` bytes from `src` to `dest`, as if by `memmove`.
 void TransferShadow(void *dest, const void *src, uptr size) {
   if (!MEM_IS_APP(dest) || !MEM_IS_APP(src))
     return;
-  uptr dest_addr = (uptr)dest;
-  uptr src_addr = (uptr)src;
-  if (size == 0 || dest_addr == src_addr)
+  if (size == 0 || dest == src)
     return;
-
-  if (AlignRemOf(src_addr) == AlignRemOf(dest_addr))
-    TransferSlots<true>(dest_addr, src_addr, size);
+  // In most cases, the source and destination address
+  // have the same alignment. We defer to a fast path
+  // which preserves the shift of every provenance value.
+  if (SHIFT_OF(src) == SHIFT_OF(dest))
+    TransferSlots<true>(dest, src, size);
   else
-    TransferSlots<false>(dest_addr, src_addr, size);
+    // Otherwise, we take a slower path, which consults
+    // and adjusts the shift of every provenance value
+    // in the source range relative to the destination
+    // range.
+    TransferSlots<false>(dest, src, size);
 }
 
 void ClearShadow(void *dest, uptr size) {
   if (!MEM_IS_APP(dest) || size == 0)
     return;
-  // Only the slots that overlap [dst, dst + size) are cleared.
   uptr dst = (uptr)dest;
-  uptr first = SlotOf(dst);
-  uptr last = SlotOf(dst + size - 1);
-  for (uptr slot = first; slot <= last; slot += kMinProvAlignment)
+  for (ProvenanceSlot slot : ShadowRange(dst, size))
     ClearIfOverlapping(slot, dst, size);
 }
 
-void ClearShadowAligned(uptr shadow_start, uptr origin_start,
-                        uptr size_aligned) {
-  BorTag *tags = reinterpret_cast<BorTag *>(shadow_start);
-  Block **blocks = reinterpret_cast<Block **>(origin_start);
-  for (uptr i = 0; i * kMinProvAlignment < size_aligned; i++)
-    StoreProvenance(&tags[i], &blocks[i], 0, nullptr);
-}
-
-// Zeroes the range [beg, end) of shadow memory. Every page that lies
-// entirely within the range is dropped instead of being written to.
+// Zeroes the range [beg, end) of shadow memory. Every page
+// that lies entirely within the range is dropped instead
+// of being written to.
 static void ZeroShadowRange(uptr beg, uptr end) {
   uptr page_size = GetPageSizeCached();
   uptr beg_aligned = RoundUpTo(beg, page_size);
@@ -430,9 +371,9 @@ static void ZeroShadowRange(uptr beg, uptr end) {
     return;
   }
   internal_memset((void *)beg, 0, beg_aligned - beg);
-  // Shadow memory is a private, anonymous mapping, so the pages that we
-  // drop here will read as zero the next time that they are touched. Pages
-  // that were never touched to begin with are skipped by the kernel.
+  // Shadow memory is a private, anonymous mapping, so the pages that
+  // we drop here will read as zero the next time that they are touched.
+  // Pages that were never touched to begin with are skipped by the kernel.
   if (internal_madvise(beg_aligned, end_aligned - beg_aligned, MADV_DONTNEED))
     internal_memset((void *)beg_aligned, 0, end_aligned - beg_aligned);
   internal_memset((void *)end_aligned, 0, end - end_aligned);
@@ -450,9 +391,9 @@ void ReleaseShadow(uptr begin, uptr end) {
 void WriteShadow(void *dest, Provenance prov) {
   if (!MEM_IS_APP(dest))
     return;
-  uptr slot = SlotOf((uptr)dest);
   // Record where the pointer begins within its slot.
-  StoreProvenance(SlotTag(slot), SlotBlock(slot),
-                  prov.tag() | ((uptr)dest & kBorTagOffsetMask), prov.block());
+  uptr dest_addr = (uptr)dest;
+  ProvenanceSlot::FromUnaligned(dest_addr).Store(prov, SHIFT_OF(dest_addr));
 }
+
 } // namespace __bsan

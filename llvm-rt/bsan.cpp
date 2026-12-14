@@ -485,11 +485,18 @@ void __bsan_safepoint_poll() {
   BsanThread *thread = CurrentThread();
   if (UNLIKELY(!thread))
     return;
-  // We use a relaxed load at safepoints. If a poll gets triggered,
-  // we need to check again using a stronger ordering, in case we
-  // saw a stale value.
-  if (!atomic_load(&__bsan_gc_trigger, memory_order_acquire))
+  // The "monotonic" load that we emit in LLVM
+  // at safepoints may read a stale value. That is,
+  // it may read "true" from the trigger for a collection
+  // that has already finished. We emit an additional
+  // "acquire" load here, which is ordered with the release
+  // store in "Step 3" (see `bsan_global.cpp`) to avoid
+  // unnecessarily polling.
+  if (!GetGCTrigger(memory_order_acquire))
     return;
+  // Polling ensures that this relaxed store will be
+  // visible to the collector.
+  thread->PublishStackPointer(memory_order_relaxed);
   thread->poll();
 }
 
@@ -643,7 +650,7 @@ bool __bsan_rc_inc_impl(Provenance prov);
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_rc_inc(BorTag tag, Block *info, void *dest_shadow) {
   // Tags read from shadow memory may carry a slot offset.
-  tag = StripTagOffset(tag);
+  tag = RM_SHIFT(tag);
   if (!IsConcrete(tag))
     return;
   uptr dest = SHADOW_TO_MEM(dest_shadow);
@@ -671,7 +678,7 @@ bool __bsan_rc_dec_impl(Provenance prov);
 SANITIZER_INTERFACE_ATTRIBUTE
 void __bsan_rc_dec(BorTag tag, Block *info, void *dest_shadow) {
   // Tags read from shadow memory may carry a slot offset.
-  tag = StripTagOffset(tag);
+  tag = RM_SHIFT(tag);
   if (!IsConcrete(tag))
     return;
   uptr dest = SHADOW_TO_MEM(dest_shadow);
@@ -696,7 +703,10 @@ void __bsan_shadow_clear_aligned(void *dest_shadow, void *dest_origin,
                                  uptr size) {
   if (!MEM_IS_SHADOW(dest_shadow))
     return;
-  ClearShadowAligned((uptr)dest_shadow, (uptr)dest_origin, size);
+  // The instrumentation pass only calls this for whole slots, so clearing
+  // the overlapping slots clears every slot in the range. The origin is
+  // recomputed from the application address, so `dest_origin` is unused.
+  ClearShadow((void *)SHADOW_TO_MEM(dest_shadow), size);
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE
