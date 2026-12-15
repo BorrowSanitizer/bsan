@@ -14,7 +14,7 @@
 #include "sanitizer_common/sanitizer_common.h"
 using namespace __sanitizer;
 
-namespace __bsan {
+namespace __borsan {
 
 struct ShadowedMetadata {
 public:
@@ -90,5 +90,5 @@ uptr bsan_mz_size(const void *p);
 bool IsHeapAddr(uptr addr);
 bool IsHeapAddr(void *addr);
 
-} // namespace __bsan
+} // namespace __borsan
 #endif // BSAN_ALLOC_H

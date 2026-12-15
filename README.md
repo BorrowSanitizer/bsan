@@ -5,7 +5,7 @@
 <img src="bor.svg" align="right" width="175px" alt=""
  title="Art by Molly MacLaren">
  
-BorrowSanitizer is a work-in-progress LLVM instrumentation pass for detecting aliasing violations in multi-language Rust applications. Our project is still in early development, but may help you find cross-language bugs otherwise undetectable by Miri. Our goal is to support detecting the following types of errors:
+BorrowSanitizer (BorSan) is a work-in-progress LLVM instrumentation pass for detecting aliasing violations in multi-language Rust applications. Our project is still in early development, but may help you find cross-language bugs otherwise undetectable by Miri. Our goal is to support detecting the following types of errors:
 
 * Violations of Rust's [*Tree Borrows*](https://perso.crans.org/vanille/treebor/) aliasing model.
 * Accesses out-of-bounds
@@ -21,19 +21,21 @@ The easiest way to try BorrowSanitizer is inside a Docker container. Our image s
 |   `linux/amd64`   | `aarch64-unknown-linux-gnu`   |ARM64 Linux                 |
 |   `linux/arm64`   |  `x86_64-unknown-linux-gnu`   |X86 Linux                   |
 
-First, pull our [latest image](https://github.com/BorrowSanitizer/bsan/pkgs/container/bsan) from GitHub's container registry.
+First, pull our [latest image](https://github.com/BorrowSanitizer/bsan/pkgs/container/borsan) from GitHub's container registry.
 ```
-docker pull ghcr.io/borrowsanitizer/bsan:latest
+docker pull ghcr.io/borrowsanitizer/borsan:latest
 ```
 Then, launch a container and attach a shell.
 ```
-docker run -it bsan:latest
+docker run -it ghcr.io/borrowsanitizer/borsan:latest
 ```
 Once inside the container, you can use our Cargo plugin to build and test crates using BorrowSanitizer. 
 ```
-cargo bsan test
+cargo borsan test
 ```
 Our plugin supports most of the same subcommands as Miri. When it's used for the first time, it will perform a one-time setup step of building an instrumented sysroot. You can trigger this step manually using the `setup` subcommand. 
+
+Runtime options can be set through the `BORSAN_OPTIONS` environment variable (e.g. `BORSAN_OPTIONS=stacktrace_max_len=32`), or its shorthand, `BSAN_OPTIONS`. Names from before our rename to BorSan still work: the image is also published as `ghcr.io/borrowsanitizer/bsan`, and it provides `cargo bsan` and the `bsan` toolchain.
 
 ## Contributing
 We follow the LLVM Project's [AI Tool Use Policy](https://llvm.org/docs/AIToolPolicy.html). All AI-generated content must be disclosed. There must always be a human in the loop. 

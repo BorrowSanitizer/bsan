@@ -20,7 +20,7 @@
 
 using namespace __sanitizer;
 
-namespace __bsan {
+namespace __borsan {
 
 struct BlockGC;
 struct AllowGC;
@@ -184,11 +184,11 @@ private:
   BlockAllocator::Cache block_cache_;
   // The address of this thread's thread-local allocation
   // containing the current value of its shadow stack
-  // pointer (`__bsan_shadow_stack`).
+  // pointer (`__borsan_shadow_stack`).
   Provenance **shadow_stack_ptr_;
 
   // The address of this thread's thread-local visit counter
-  // (`__bsan_visits_since_gc`), so that the GC can reset it
+  // (`__borsan_visits_since_gc`), so that the GC can reset it
   // when it stops the world.
   uptr *visits_ptr_;
   // The number of new entries inserted into `zct_` since the last collection.
@@ -283,5 +283,5 @@ inline void ForEachThread(ScopedThreadLock &threads, Fn callback,
       },
       &invoke);
 }
-} // namespace __bsan
+} // namespace __borsan
 #endif // BSAN_THREAD_H

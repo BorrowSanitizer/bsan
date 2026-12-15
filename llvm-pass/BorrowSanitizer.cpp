@@ -40,8 +40,12 @@
 #include "llvm/Transforms/Utils/ModuleUtils.h"
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
-#define BSAN_PREFIX "__bsan_"
+#define BSAN_PREFIX "__borsan_"
 #define BSAN(name) BSAN_PREFIX name
+// The prefix of the runtime's interface from before the rename to BorSan. User
+// programs may still define hooks with it, such as `__bsan_default_options`,
+// which the runtime calls before it can handle instrumented code.
+#define BSAN_LEGACY_PREFIX "__bsan_"
 
 using namespace llvm;
 using namespace llvm::PatternMatch;
@@ -266,7 +270,7 @@ public:
 //
 // Instantiating BorrowSanitizer inserts the bsan runtime library API function
 // declarations into the module if they don't exist already. Instantiating
-// ensures the __bsan_init function is in the list of global constructors for
+// ensures the __borsan_init function is in the list of global constructors for
 // the module.
 struct BorrowSanitizer {
 public:
@@ -1435,7 +1439,7 @@ private:
 // |_______________________|
 //
 // When we enter a function, we load the value of the shadow frame
-// pointer from a TLS variable (`__bsan_shadow_stack`). It points immediately
+// pointer from a TLS variable (`__borsan_shadow_stack`). It points immediately
 // above the first provenance value associated with a parameter. We bump this
 // pointer down for each provenance value that we expect to receive, based on
 // the type signature of the function. Then, we bump it further to create slots
@@ -1687,9 +1691,9 @@ class BorrowSanitizerVisitor : public InstVisitor<BorrowSanitizerVisitor> {
   SmallVector<std::pair<Value *, CallInst *>, 4> CmpXchgWriteChecks;
   // When we enter a function that may be called while the thread is
   // "gc-safe", we need to tell the GC that we are now "gc-unsafe". We do this
-  // by calling `__bsan_enter_gc_unsafe` in the prologue, which returns a flag
+  // by calling `__borsan_enter_gc_unsafe` in the prologue, which returns a flag
   // indicating whether the thread was "gc-safe". We pass this flag to
-  // `__bsan_exit_gc_unsafe` on every exit from the function, to restore the
+  // `__borsan_exit_gc_unsafe` on every exit from the function, to restore the
   // previous state.
   Value *GCEnterUninstFlag = nullptr;
   // PHI nodes must be clustered at the beginning of a block. If a PHI Node
@@ -2738,7 +2742,8 @@ private:
     Value *Clear = IRB.CreateICmpULT(Start, EndRem);
     Value *Zero = ConstantInt::get(BS.IntptrTy, 0);
     if (Slot.UpdateRefCt && Ordering == AtomicOrdering::NotAtomic) {
-      // __bsan_rc_dec ignores tags that aren't concrete, so passing 0 skips it.
+      // __borsan_rc_dec ignores tags that aren't concrete, so passing 0 skips
+      // it.
       Value *DecTag = IRB.CreateSelect(Clear, Old.Tag, Zero);
       IRB.CreateCall(BS.BsanFuncRcDec, {DecTag, Old.Info, Slot.ShadowPtr});
     }
@@ -3044,7 +3049,7 @@ struct VarArgHelperBase : public VarArgHelper {
 
   void cleanUnusedTLS(IRBuilder<> &IRB, ProvenancePtr Ptr,
                       unsigned BaseOffset) {
-    // The tails of `__bsan_va_arg_tls` is not large enough to fit full
+    // The tails of `__borsan_va_arg_tls` is not large enough to fit full
     // value shadow, but it will be copied to backup anyway. Make it clean.
     if (BaseOffset >= kVarArgTLSSizeBytes)
       return;
@@ -3603,7 +3608,8 @@ bool BorrowSanitizer::instrumentFunction(Function &F,
     return false;
   }
 
-  if (F.getName().starts_with(BSAN_PREFIX)) {
+  if (F.getName().starts_with(BSAN_PREFIX) ||
+      F.getName().starts_with(BSAN_LEGACY_PREFIX)) {
     return false;
   }
 

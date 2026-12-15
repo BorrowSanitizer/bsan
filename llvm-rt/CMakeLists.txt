@@ -77,12 +77,12 @@ add_compiler_rt_object_libraries(RTBsan_preinit
   DEFS ${BSAN_COMMON_DEFINITIONS}
 )
 
-add_compiler_rt_component(bsan)
+add_compiler_rt_component(borsan)
 
 if(APPLE)
   add_weak_symbols("sanitizer_common" WEAK_SYMBOL_LINK_FLAGS)
-  add_weak_symbols("bsan" WEAK_SYMBOL_LINK_FLAGS)
-  add_compiler_rt_runtime(clang_rt.bsan
+  add_weak_symbols("borsan" WEAK_SYMBOL_LINK_FLAGS)
+  add_compiler_rt_runtime(clang_rt.borsan
     SHARED
     OS ${SANITIZER_COMMON_SUPPORTED_OS}
     ARCHS ${BSAN_SUPPORTED_ARCH}
@@ -96,11 +96,11 @@ if(APPLE)
     CFLAGS ${BSAN_DYNAMIC_CFLAGS}
     LINK_FLAGS ${WEAK_SYMBOL_LINK_FLAGS}
     DEFS ${BSAN_DYNAMIC_DEFINITIONS}
-    PARENT_TARGET bsan)
+    PARENT_TARGET borsan)
 else()
   foreach(arch ${BSAN_SUPPORTED_ARCH})
     if(CAN_TARGET_${arch})
-      add_compiler_rt_runtime(clang_rt.bsan
+      add_compiler_rt_runtime(clang_rt.borsan
         STATIC
         ARCHS ${arch}
         SOURCES ${BSAN_SOURCES}
@@ -111,7 +111,7 @@ else()
                     RTSanitizerCommonLibc
                     RTSanitizerCommonSymbolizer
         CFLAGS ${BSAN_CFLAGS}
-        PARENT_TARGET bsan)
+        PARENT_TARGET borsan)
     endif()
   endforeach()
 endif()

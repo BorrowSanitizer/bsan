@@ -3,11 +3,11 @@ on:
   push:
     branches: [ "main" ]
     paths:
-      - bsan-rt/**
+      - borsan-rt/**
       - llvm-pass/**
       - llvm-rt/**
-      - cargo-bsan/**
-      - bsan-script/**
+      - cargo-borsan/**
+      - borsan-script/**
       - tests/benches/**
       - config.toml
   workflow_dispatch:
@@ -44,7 +44,7 @@ jobs:
         crate: ${{ fromJson(needs.setup.outputs.crates) }}
     runs-on: ${{ matrix.config.os }}
     container:
-      image: ghcr.io/borrowsanitizer/bsan:latest
+      image: ghcr.io/borrowsanitizer/borsan:latest
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.github_token }}
@@ -56,7 +56,11 @@ jobs:
         ln -s /root/.rustup/ $HOME/.rustup
         sudo apt-get update && sudo apt-get install -y hyperfine jq
     - name: Build and Install Latest Version
-      run: ./xb install
+      # `xb` makes `borsan` the toolchain only within the checkout, but
+      # bench.py runs `cargo borsan` in each crate's own directory.
+      run: |
+        ./xb install
+        rustup default borsan
     - name: Set output filename
       id: filename
       env:
@@ -69,7 +73,7 @@ jobs:
         CRATE: ${{ matrix.crate }}
         RESULTS: ${{ steps.filename.outputs.results }}
       run: |
-        python3 ./bsan-script/etc/bench.py \
+        python3 ./borsan-script/etc/bench.py \
         --crate "$CRATE" \
         ./tests/benches/crates.json \
         "$TARGET" \

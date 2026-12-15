@@ -91,7 +91,7 @@ static bool ProtectMemoryRange(uptr beg, uptr size, const char *name) {
 
 static bool InitShadow(bool init_origins, bool dry_run) {
   // Let user know mapping parameters first.
-  VPrintf(1, "bsan_init %p\n", (void *)&__bsan_init);
+  VPrintf(1, "bsan_init %p\n", (void *)&__borsan_init);
   for (unsigned i = 0; i < kMemoryLayoutSize; ++i)
     VPrintf(1, "%s: %zx - %zx\n", kMemoryLayout[i].name, kMemoryLayout[i].start,
             kMemoryLayout[i].end - 1);
@@ -100,11 +100,11 @@ static bool InitShadow(bool init_origins, bool dry_run) {
   // application-to-shadow/origin mappings stay within their regions.
   CheckMemoryLayout();
 
-  if (!MEM_IS_APP(&__bsan_init)) {
+  if (!MEM_IS_APP(&__borsan_init)) {
     if (!dry_run)
       Printf("FATAL: BorrowSanitizer: code %p is out of application range."
              "Non-PIE build?\n",
-             (void *)&__bsan_init);
+             (void *)&__borsan_init);
     return false;
   }
 
@@ -183,7 +183,7 @@ static void ReportUnavailableMemoryRegions(bool init_origins) {
   }
 }
 
-namespace __bsan {
+namespace __borsan {
 bool InitShadowWithReExec() {
   bool init_origins = true;
   // Start with dry run: check layout is ok, but don't print warnings because
@@ -396,4 +396,4 @@ void WriteShadow(void *dest, Provenance prov) {
   ProvenanceSlot::FromUnaligned(dest_addr).Store(prov, SHIFT_OF(dest_addr));
 }
 
-} // namespace __bsan
+} // namespace __borsan

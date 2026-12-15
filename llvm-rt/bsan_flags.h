@@ -17,10 +17,12 @@
 // 2) overridden during compilation of BSan runtime by providing
 // compile definition BSAN_DEFAULT_OPTIONS.
 // 3) overridden from string returned by user-specified function
-// __bsan_default_options().
-// 4) overridden from env variable BSAN_OPTIONS.
+// __borsan_default_options() (or __bsan_default_options(), its name from
+// before the rename to BorSan).
+// 4) overridden from env variable BORSAN_OPTIONS (or BSAN_OPTIONS, its
+// shorthand).
 
-namespace __bsan {
+namespace __borsan {
 
 using __sanitizer::uptr;
 
@@ -43,6 +45,6 @@ inline Flags *flags() { return &bsan_flags_dont_use_directly; }
 
 void InitializeFlags(SharedSanitizerFlags &shared);
 
-} // namespace __bsan
+} // namespace __borsan
 
 #endif // BSAN_FLAGS_H

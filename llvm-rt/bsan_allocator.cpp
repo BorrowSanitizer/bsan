@@ -17,7 +17,7 @@
 #include "sanitizer_common/sanitizer_allocator_report.h"
 #include "sanitizer_common/sanitizer_errno.h"
 
-using namespace __bsan;
+using namespace __borsan;
 
 static uptr max_malloc_size;
 const uptr kMaxAllowedMallocSize = 1ULL << 40;
@@ -35,7 +35,7 @@ static StaticSpinMutex fallback_rust_mutex;
 static uptr max_rust_malloc_size;
 } // namespace
 
-namespace __bsan {
+namespace __borsan {
 bool ShadowedMetadata::ContainsProvenance() {
   return atomic_load(&this->rc_, memory_order_relaxed) != 0;
 }
@@ -44,9 +44,9 @@ void ShadowedMetadata::SetContainsProvenance(bool value) {
   if (!atomic_load(&this->rc_, memory_order_relaxed) == value)
     atomic_store(&this->rc_, value, memory_order_relaxed);
 }
-} // namespace __bsan
+} // namespace __borsan
 
-void __bsan::InitializeRustAllocator() {
+void __borsan::InitializeRustAllocator() {
   rust_allocator.Init(common_flags()->allocator_release_to_os_interval_ms);
   if (common_flags()->max_allocation_size_mb)
     max_rust_malloc_size = Min(common_flags()->max_allocation_size_mb << 20,
@@ -55,21 +55,21 @@ void __bsan::InitializeRustAllocator() {
     max_rust_malloc_size = kMaxAllowedMallocSize;
 }
 
-void __bsan::LockRustAllocator() SANITIZER_NO_THREAD_SAFETY_ANALYSIS {
+void __borsan::LockRustAllocator() SANITIZER_NO_THREAD_SAFETY_ANALYSIS {
   fallback_rust_mutex.Lock();
   rust_allocator.ForceLock();
 }
 
-void __bsan::UnlockRustAllocator() SANITIZER_NO_THREAD_SAFETY_ANALYSIS {
+void __borsan::UnlockRustAllocator() SANITIZER_NO_THREAD_SAFETY_ANALYSIS {
   rust_allocator.ForceUnlock();
   fallback_rust_mutex.Unlock();
 }
 
-void __bsan::CommitBackRustCache(RustAllocatorCache *cache) {
+void __borsan::CommitBackRustCache(RustAllocatorCache *cache) {
   rust_allocator.SwallowCache(cache);
 }
 
-void __bsan::InitializeShadowedAllocator() {
+void __borsan::InitializeShadowedAllocator() {
   SetAllocatorMayReturnNull(common_flags()->allocator_may_return_null);
   allocator.Init(common_flags()->allocator_release_to_os_interval_ms);
   if (common_flags()->max_allocation_size_mb)
@@ -79,11 +79,11 @@ void __bsan::InitializeShadowedAllocator() {
     max_malloc_size = kMaxAllowedMallocSize;
 }
 
-void __bsan::LockShadowedAllocator() { allocator.ForceLock(); }
+void __borsan::LockShadowedAllocator() { allocator.ForceLock(); }
 
-void __bsan::UnlockShadowedAllocator() { allocator.ForceUnlock(); }
+void __borsan::UnlockShadowedAllocator() { allocator.ForceUnlock(); }
 
-void __bsan::CommitBackShadowedCache(AllocatorCache *cache) {
+void __borsan::CommitBackShadowedCache(AllocatorCache *cache) {
   allocator.SwallowCache(cache);
 }
 
@@ -128,7 +128,7 @@ static void *BsanAllocate(uptr size, uptr alignment, bool zeroise) {
   return allocated;
 }
 
-void __bsan::bsan_deallocate(void *p) {
+void __borsan::bsan_deallocate(void *p) {
   CHECK(p);
   ShadowedMetadata *meta =
       reinterpret_cast<ShadowedMetadata *>(allocator.GetMetaData(p));
@@ -149,7 +149,7 @@ void __bsan::bsan_deallocate(void *p) {
   }
 }
 
-void *__bsan::RustAlloc(uptr size, uptr alignment) {
+void *__borsan::RustAlloc(uptr size, uptr alignment) {
   if (UNLIKELY(size > max_rust_malloc_size)) {
     if (AllocatorMayReturnNull()) {
       Report("WARNING: BorrowSanitizer failed to allocate 0x%zx bytes\n", size);
@@ -190,7 +190,7 @@ void *__bsan::RustAlloc(uptr size, uptr alignment) {
   return allocated;
 }
 
-void __bsan::RustDealloc(void *p) {
+void __borsan::RustDealloc(void *p) {
   CHECK(p);
   BsanThread *t = CurrentThread();
   if (t) {
@@ -201,7 +201,7 @@ void __bsan::RustDealloc(void *p) {
   }
 }
 
-uptr __bsan::bsan_mz_size(const void *p) {
+uptr __borsan::bsan_mz_size(const void *p) {
   if (!p)
     return 0;
   if (ShadowedMetadata *meta = GetAllocMetaData(p)) {
@@ -210,7 +210,7 @@ uptr __bsan::bsan_mz_size(const void *p) {
   return 0;
 }
 
-ShadowedMetadata *__bsan::GetAllocMetaData(const void *p) {
+ShadowedMetadata *__borsan::GetAllocMetaData(const void *p) {
   if (!p)
     return nullptr;
   void *beg = allocator.GetBlockBegin(p);
@@ -283,7 +283,7 @@ static uptr AllocationSizeFast(const void *p) {
       ->requested_size;
 }
 
-namespace __bsan {
+namespace __borsan {
 
 bool IsHeapAddr(void *addr) { return allocator.PointerIsMine(addr); }
 
@@ -375,7 +375,7 @@ int bsan_posix_memalign(void **memptr, uptr alignment, uptr size) {
   return 0;
 }
 
-} // end namespace __bsan
+} // end namespace __borsan
 
 extern "C" {
 uptr __sanitizer_get_current_allocated_bytes() {

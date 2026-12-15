@@ -17,7 +17,7 @@
 
 using __sanitizer::uptr;
 
-namespace __bsan {
+namespace __borsan {
 
 struct ProvenanceSlot {
   static ProvenanceSlot FromAligned(uptr addr) {
@@ -59,9 +59,9 @@ struct ProvenanceSlot {
   void StoreRaw(uptr tag, Block *block) {
     BorTag old_tag = raw_tag();
     if (tag != 0)
-      __bsan_rc_inc(tag, block, tag_addr_);
+      __borsan_rc_inc(tag, block, tag_addr_);
     if (old_tag != 0)
-      __bsan_rc_dec(old_tag, *block_addr_, tag_addr_);
+      __borsan_rc_dec(old_tag, *block_addr_, tag_addr_);
     *tag_addr_ = tag;
     if (tag != 0)
       *block_addr_ = block;
@@ -190,6 +190,6 @@ void WriteShadow(void *dest, Provenance prov);
 // proportional to the amount of shadow that was actually written to, and
 // not to the size of the range.
 void ReleaseShadow(uptr begin, uptr end);
-} // namespace __bsan
+} // namespace __borsan
 
 #endif

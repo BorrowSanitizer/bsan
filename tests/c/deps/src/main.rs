@@ -1,2 +1,2 @@
-// `cargo bsan run` needs a binary to build.
+// `cargo borsan run` needs a binary to build.
 fn main() {}

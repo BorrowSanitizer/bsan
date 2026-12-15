@@ -26,7 +26,7 @@ static constexpr uptr kBlockSize = 256;
 // A block is an opaque array of bytes.
 typedef u8 Block[kBlockSize];
 
-namespace __bsan {
+namespace __borsan {
 
 // Every platform needs to reserve a 1 TB region for allocating
 // the maximum 2^32 unique blocks.
@@ -270,5 +270,5 @@ private:
   }
 };
 
-} // namespace __bsan
+} // namespace __borsan
 #endif

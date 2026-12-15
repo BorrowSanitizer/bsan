@@ -89,12 +89,12 @@ fn bsan_config(
             "dependencies",
             DependencyBuilder {
                 program: CommandBuilder {
-                    // Set the `cargo-bsan` binary, which we expect to be in the same
+                    // Set the `cargo-borsan` binary, which we expect to be in the same
                     // folder as the `bsan-driver` binary.
                     // (It's a separate crate, so we don't get an env var from cargo.)
                     program: path_from_env("CARGO_BSAN"),
-                    // There is no `cargo bsan build` so we just use `cargo bsan run`.
-                    args: ["bsan", "run"].into_iter().map(Into::into).collect(),
+                    // There is no `cargo borsan build` so we just use `cargo borsan run`.
+                    args: ["borsan", "run"].into_iter().map(Into::into).collect(),
                     envs: vec![
                         // Reset `RUSTFLAGS` to work around <https://github.com/rust-lang/rust/pull/119574#issuecomment-1876878344>
                         ("RUSTFLAGS".into(), None),

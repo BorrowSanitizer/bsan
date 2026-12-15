@@ -14,9 +14,9 @@
 #include "sanitizer_common/sanitizer_linux.h"
 
 using namespace __sanitizer;
-using namespace __bsan;
+using namespace __borsan;
 
-namespace __bsan {
+namespace __borsan {
 
 void BsanThreadContext::OnCreated(void *arg) {
   thread = static_cast<BsanThread *>(arg);
@@ -142,7 +142,7 @@ void BsanThread::Init() {
   GetThreadStackTopAndBottom(is_main_thread, &stack_top_, &stack_bottom_);
   shadow_stack_size_ = stack_top_ - stack_bottom_;
   shadow_stack_bottom_ = MmapOrDie(shadow_stack_size_, __func__);
-  __bsan_shadow_stack =
+  __borsan_shadow_stack =
       (Provenance *)((uptr)shadow_stack_bottom_ + shadow_stack_size_);
   atomic_store(&curr_stack_bottom_, (uptr)stack_top_, memory_order_relaxed);
 
@@ -153,11 +153,11 @@ void BsanThread::Init() {
   // We record the address of the thread-local shadow stack pointer so
   // that the GC can accurately read the initialized contents of the
   // shadow stack when it stops the world.
-  shadow_stack_ptr_ = &__bsan_shadow_stack;
+  shadow_stack_ptr_ = &__borsan_shadow_stack;
   // Likewise, we record the address of the thread-local visit counter so that
   // the GC can zero it for every thread once any one of them has reached the
   // collection threshold.
-  visits_ptr_ = &__bsan_visits_since_gc;
+  visits_ptr_ = &__borsan_visits_since_gc;
 }
 
 bool BsanThread::EnterSafeMode() {
@@ -182,7 +182,7 @@ void BsanThread::poll() {
     SetGCState(GCState::kWaiting, memory_order_release);
     // We rely on `FutexWait` to return without suspending
     // the current thread if the trigger is false.
-    FutexWait(&__bsan_gc_trigger, 1);
+    FutexWait(&__borsan_gc_trigger, 1);
   } while (!TryEnterUnsafeMode());
 }
 
@@ -309,4 +309,4 @@ void UnlockThreads() {
   GetThreadRegistry().Unlock();
 }
 
-} // namespace __bsan
+} // namespace __borsan

@@ -39,7 +39,7 @@ runs:
       log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/runs/${CHECK_RUN_ID:?}"
       mkdir -p results
       out="results/results_${LABEL}_${TARGET}_${CRATE}"
-      python3 bsan-script/etc/bench.py \
+      python3 borsan-script/etc/bench.py \
         --crate "$CRATE" --log-url "$log_url" --no-miri --mode full \
         "$CRATES_JSON" "$TARGET" "$out.json" "$out.csv"
   - name: Upload results

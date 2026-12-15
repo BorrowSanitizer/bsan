@@ -25,7 +25,7 @@ using __sanitizer::u64;
 using __sanitizer::u8;
 using __sanitizer::uptr;
 
-namespace __bsan {
+namespace __borsan {
 
 // BorrowSanitizer associates every pointer with provenance metadata.
 // Provenance is two words: a tag and an allocation ID.
@@ -220,20 +220,20 @@ bool CallerIsInstrumented(void *sym);
 void InitMembarrier();
 void Membarrier();
 
-} // namespace __bsan
+} // namespace __borsan
 
 extern "C" {
 // Formats and prints the pending UB error stored by handle_error, using
 // user_frame_pc as the primary source location (0 = fall back to the original
 // trigger span).
-void __bsan_format_pending_ub(uptr user_frame_pc);
+void __borsan_format_pending_ub(uptr user_frame_pc);
 }
 
 // These symbols need to be globally available because
 // they are used in API definitions.
-using __bsan::BorTag;
-using __bsan::kMinProvAlignment;
-using __bsan::Provenance;
+using __borsan::BorTag;
+using __borsan::kMinProvAlignment;
+using __borsan::Provenance;
 
 // We pass parameters' provenance values between function calls
 // using a static TLS array, much like MSan and DFsan. This must
@@ -244,24 +244,24 @@ static constexpr uptr kTLSSizeBytes = 800;
 // "rooted" by the current thread. We scan this array and
 // the shadow of the stack to identify roots during collection.
 extern SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL Provenance
-    *__bsan_shadow_stack;
+    *__borsan_shadow_stack;
 
 // A flag that triggers the garbage collector. This is set by the collector
 // thread, signaling to every mutator thread that it should perform a handshake
 // to briefly "stop the world" so that we can prune every tree.
-extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uint32_t __bsan_gc_trigger;
+extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uint32_t __borsan_gc_trigger;
 
 // A global atomic counter used to allocate borrow tags. Tags must be
 // globally unique to ensure consistent lookup for nodes belonging to trees
 // for allocations that are accessed concurrently.
-extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uintptr_t __bsan_bor_tag_ctr;
+extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uintptr_t __borsan_bor_tag_ctr;
 
 // We trigger the garbage collector based on how many nodes have been visited
 // by each thread. When one thread reaches a global visit count threshold or
 // its zct has grown past its threshold, it attempts to start the gc.
-extern SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL uptr __bsan_visits_since_gc;
+extern SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL uptr __borsan_visits_since_gc;
 
-namespace __bsan {
+namespace __borsan {
 
 // Capture the immediate caller PC of the runtime hook as the span.
 #define GET_SPAN uptr span = GET_CALLER_PC();
@@ -275,9 +275,9 @@ namespace __bsan {
     uptr pc = StackTrace::GetCurrentPc();                                      \
     uptr bp = GET_CURRENT_FRAME();                                             \
     ScopedErrorReportLock::Lock();                                             \
-    __bsan_format_pending_ub(__bsan::FindUserFramePc(pc, bp));                 \
+    __borsan_format_pending_ub(__borsan::FindUserFramePc(pc, bp));             \
     UNINITIALIZED BufferedStackTrace stack;                                    \
-    stack.Unwind(pc, bp, nullptr, true, __bsan::GetStackTraceLen());           \
+    stack.Unwind(pc, bp, nullptr, true, __borsan::GetStackTraceLen());         \
     PrintStackTrace(stack);                                                    \
     Die();                                                                     \
   }
@@ -285,13 +285,13 @@ namespace __bsan {
 #define HANDLE_ERROR_PC_BP(had_error, pc, bp)                                  \
   if (UNLIKELY(had_error)) {                                                   \
     ScopedErrorReportLock::Lock();                                             \
-    __bsan_format_pending_ub(__bsan::FindUserFramePc(pc, bp));                 \
+    __borsan_format_pending_ub(__borsan::FindUserFramePc(pc, bp));             \
     UNINITIALIZED BufferedStackTrace stack;                                    \
-    stack.Unwind(pc, bp, nullptr, true, __bsan::GetStackTraceLen());           \
+    stack.Unwind(pc, bp, nullptr, true, __borsan::GetStackTraceLen());         \
     PrintStackTrace(stack);                                                    \
     Die();                                                                     \
   }
 
-} // namespace __bsan
+} // namespace __borsan
 
 #endif // BSAN_H

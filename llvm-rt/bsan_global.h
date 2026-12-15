@@ -14,7 +14,7 @@
 #include "bsan_thread.h"
 #include "sanitizer_common/sanitizer_vector.h"
 
-namespace __bsan {
+namespace __borsan {
 
 // Global state associated with the runtime.
 struct GlobalContext {
@@ -93,5 +93,5 @@ private:
 /// Returns a pointer to the singleton `GlobalContext` object.
 GlobalContext *GlobalCtx();
 
-} // namespace __bsan
+} // namespace __borsan
 #endif

@@ -16,7 +16,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-namespace __bsan {
+namespace __borsan {
 
 static pthread_key_t tsd_key;
 static bool tsd_key_inited = false;
@@ -70,5 +70,5 @@ void Membarrier() {
   CHECK_EQ(0, syscall(SYS_membarrier, MEMBARRIER_CMD_PRIVATE_EXPEDITED, 0));
 }
 
-} // namespace __bsan
+} // namespace __borsan
 #endif // SANITIZER_LINUX

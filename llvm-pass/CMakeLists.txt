@@ -51,11 +51,13 @@ list(TRANSFORM BSAN_HEADERS PREPEND "${BSAN_SOURCE_DIR}/")
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-add_library(bsan_plugin SHARED ${BSAN_SOURCES} ${BSAN_HEADERS})
+add_library(borsan_plugin SHARED ${BSAN_SOURCES} ${BSAN_HEADERS})
 
-target_include_directories(bsan_plugin PRIVATE ${BSAN_SOURCE_DIR})
-target_compile_options(bsan_plugin PRIVATE ${LLVM_CXXFLAGS})
-set_target_properties(bsan_plugin PROPERTIES OUTPUT_NAME "bsan-plugin-${LLVM_VERSION_MAJOR}")
+target_include_directories(borsan_plugin PRIVATE ${BSAN_SOURCE_DIR})
+target_compile_options(borsan_plugin PRIVATE ${LLVM_CXXFLAGS})
+set_target_properties(borsan_plugin PROPERTIES OUTPUT_NAME "borsan-plugin-${LLVM_VERSION_MAJOR}")
+
+install(TARGETS borsan_plugin LIBRARY DESTINATION lib)
 
 find_program(BSAN_CLANG_FORMAT NAMES clang-format)
 if(BSAN_CLANG_FORMAT)

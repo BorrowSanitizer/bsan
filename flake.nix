@@ -22,7 +22,7 @@
         '';
 
         fhs = pkgs.buildFHSEnv {
-          name = "bsan-dev";
+          name = "borsan-dev";
 
           targetPkgs = pkgs: with pkgs; [
             git
@@ -69,13 +69,13 @@
 
             mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
 
-            if ! rustup toolchain list 2>/dev/null | grep -q "bsan"; then
+            if ! rustup toolchain list 2>/dev/null | grep -q "borsan"; then
                 rustup toolchain install nightly
                 rustup default nightly
 
                 xb --skip setup
                 xb install
-                rustup default bsan
+                rustup default borsan
             fi
 
             rustc -vV

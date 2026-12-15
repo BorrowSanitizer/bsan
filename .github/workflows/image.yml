@@ -26,7 +26,11 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  REGISTRY_IMAGE: ghcr.io/borrowsanitizer/bsan
+  REGISTRY_IMAGE: ghcr.io/borrowsanitizer/borsan
+  # Before the rename to BorSan, images were published only as
+  # `ghcr.io/borrowsanitizer/bsan`. Every image is still published there too,
+  # under the same tags, so that users who pull it keep getting updates.
+  LEGACY_REGISTRY_IMAGE: ghcr.io/borrowsanitizer/bsan
   COMPRESSION: .tar.xz
   
 jobs:
@@ -82,7 +86,9 @@ jobs:
             file: .devcontainer/Dockerfile
             platforms: ${{ matrix.config.platform }}
             labels: ${{ steps.meta.outputs.labels }}
-            tags: ${{ env.REGISTRY_IMAGE }}
+            tags: |
+              ${{ env.REGISTRY_IMAGE }}
+              ${{ env.LEGACY_REGISTRY_IMAGE }}
             provenance: false
             target: image-release
             sbom: false
@@ -130,7 +136,9 @@ jobs:
           id: meta
           uses: docker/metadata-action@v6.2.0
           with:
-            images: ${{ env.REGISTRY_IMAGE }}
+            images: |
+              ${{ env.REGISTRY_IMAGE }}
+              ${{ env.LEGACY_REGISTRY_IMAGE }}
             tags: |
               type=raw,value=latest,enable={{is_default_branch}}
               type=raw,value=experimental,enable=${{ github.ref == 'refs/heads/experimental' }}
@@ -179,6 +187,8 @@ jobs:
           with:
             account: borrowsanitizer
             token: ${{ secrets.GITHUB_TOKEN }}
-            image-names: bsan
+            # `bsan` is never cleaned up: downstream CI pins its images by
+            # digest, and deleting a version breaks every build that pins it.
+            image-names: borsan
             cut-off: 1months
             tag-selection: both
