@@ -17,6 +17,21 @@ if(NOT LLVM_CONFIG_RESULT EQUAL 0)
 endif()
 separate_arguments(LLVM_CXXFLAGS UNIX_COMMAND "${LLVM_CXXFLAGS}")
 
+execute_process(
+    COMMAND ${LLVM_CONFIG_PATH} --version
+    OUTPUT_VARIABLE LLVM_VERSION
+    RESULT_VARIABLE LLVM_CONFIG_RESULT
+    ERROR_VARIABLE LLVM_CONFIG_ERROR
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+if(NOT LLVM_CONFIG_RESULT EQUAL 0)
+  message(FATAL_ERROR "`${LLVM_CONFIG_PATH} --version` failed (${LLVM_CONFIG_RESULT}): ${LLVM_CONFIG_ERROR}")
+endif()
+string(REGEX MATCH "^[0-9]+" LLVM_VERSION_MAJOR "${LLVM_VERSION}")
+if(NOT LLVM_VERSION_MAJOR)
+  message(FATAL_ERROR "Unable to parse the LLVM major version from `${LLVM_VERSION}`")
+endif()
+
 set(BSAN_SOURCES
   BorrowSanitizer.cpp
   BorrowSanitizerPass.cpp
@@ -40,6 +55,7 @@ add_library(bsan_plugin SHARED ${BSAN_SOURCES} ${BSAN_HEADERS})
 
 target_include_directories(bsan_plugin PRIVATE ${BSAN_SOURCE_DIR})
 target_compile_options(bsan_plugin PRIVATE ${LLVM_CXXFLAGS})
+set_target_properties(bsan_plugin PROPERTIES OUTPUT_NAME "bsan-plugin-${LLVM_VERSION_MAJOR}")
 
 find_program(BSAN_CLANG_FORMAT NAMES clang-format)
 if(BSAN_CLANG_FORMAT)

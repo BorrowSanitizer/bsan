@@ -645,12 +645,17 @@ impl LlvmPass {
 }
 
 impl Buildable for LlvmPass {
-    fn artifact(&self, _env: &BsanEnv) -> String {
+    fn artifact(&self, env: &BsanEnv) -> String {
+        let Some(llvm_version) = env.toolchain_config.meta.llvm_version.as_ref() else {
+            crate::utils::show_error!(
+                "Unable to resolve the LLVM version of the BorrowSanitizer toolchain."
+            )
+        };
         #[cfg(target_os = "macos")]
-        let artifact = "libbsan_plugin.dylib";
+        let ext = "dylib";
         #[cfg(target_os = "linux")]
-        let artifact = "libbsan_plugin.so";
-        artifact.into()
+        let ext = "so";
+        format!("libbsan-plugin-{}.{ext}", llvm_version.major)
     }
 
     fn doc(&self, _env: &mut BsanEnv, _args: &[String]) -> Result<()> {

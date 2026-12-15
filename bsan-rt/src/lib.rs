@@ -190,8 +190,9 @@ impl AllocInfo {
 /// Initializes the global state of the runtime.
 ///
 /// # Safety
-/// This function must be called once when the runtime is initialized.
-/// Every other API function depends on this function having been called.
+/// This function must be called once when the runtime
+/// is initialized. Every other API function depends on
+/// this function having been called.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn __bsan_internal_init(flags: NonNull<SharedSanitizerFlags>) {
     unsafe {
@@ -280,8 +281,8 @@ extern "C" fn __bsan_protector_end_impl(prov: Provenance, pc: Span) {
     prov.protector_end(ctx, pc);
 }
 
-/// Applies the effects of a read access for the given size, base address, and provenance.
-/// Returns `true` if the access was undefined behavior,
+/// Applies the effects of a read access for the given size, base address,
+/// and provenance. Returns `true` if the access was undefined behavior,
 #[unsafe(no_mangle)]
 unsafe extern "C" fn __bsan_read_impl(
     ptr: *mut c_void,
@@ -295,8 +296,8 @@ unsafe extern "C" fn __bsan_read_impl(
     prov.range(range).access(ctx, AccessKind::Read, pc).report(pc)
 }
 
-/// Applies the effects of a write access for the given size, base address, and provenance.
-/// Returns `true` if the access was undefined behavior,
+/// Applies the effects of a write access for the given size,
+/// base address, and provenance. Returns `true` if the access was undefined behavior,
 #[unsafe(no_mangle)]
 unsafe extern "C" fn __bsan_write_impl(
     ptr: *mut c_void,
