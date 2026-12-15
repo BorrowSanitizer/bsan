@@ -60,7 +60,7 @@ set_source_files_properties(${BSAN_SOURCE_DIR}/bsan_interceptors.cpp PROPERTIES
 set(BSAN_COMMON_DEFINITIONS "")
 set(BSAN_DYNAMIC_DEFINITIONS ${BSAN_COMMON_DEFINITIONS} BSAN_DYNAMIC=1)
 
-add_compiler_rt_object_libraries(RTBorsan_dynamic
+add_compiler_rt_object_libraries(RTBsan_dynamic
   OS ${SANITIZER_COMMON_SUPPORTED_OS}
   ARCHS ${BSAN_SUPPORTED_ARCH}
   SOURCES ${BSAN_SOURCES}
@@ -69,7 +69,7 @@ add_compiler_rt_object_libraries(RTBorsan_dynamic
   DEFS ${BSAN_DYNAMIC_DEFINITIONS})
 
 
-add_compiler_rt_object_libraries(RTBorsan_preinit
+add_compiler_rt_object_libraries(RTBsan_preinit
   ARCHS ${BSAN_SUPPORTED_ARCH}
   SOURCES ${BSAN_PREINIT_SOURCES}
   ADDITIONAL_HEADERS ${BSAN_HEADERS}
@@ -87,8 +87,8 @@ if(APPLE)
     OS ${SANITIZER_COMMON_SUPPORTED_OS}
     ARCHS ${BSAN_SUPPORTED_ARCH}
     OBJECT_LIBS 
-                RTBorsan_preinit
-                RTBorsan_dynamic
+                RTBsan_preinit
+                RTBsan_dynamic
                 RTInterception
                 RTSanitizerCommon
                 RTSanitizerCommonLibc
@@ -105,7 +105,7 @@ else()
         ARCHS ${arch}
         SOURCES ${BSAN_SOURCES}
         OBJECT_LIBS 
-                    RTBorsan_preinit
+                    RTBsan_preinit
                     RTInterception
                     RTSanitizerCommon
                     RTSanitizerCommonLibc

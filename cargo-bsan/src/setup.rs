@@ -12,7 +12,7 @@ use crate::util::*;
 
 const RUST_RT: &str = "libbsan_rt";
 const LLVM_RT: &str = "libclang_rt.bsan";
-const LLVM_PLUGIN: &str = "libbsan_plugin";
+const LLVM_PLUGIN: &str = "libbsan-plugin";
 
 pub struct EnvConfig {
     pub verbose: bool,
@@ -69,11 +69,14 @@ impl Dependencies {
             })
         };
 
-        let Some(llvm_pass) =
-            ensure_library_var("BSAN_PLUGIN", host_sysroot, &format!("{LLVM_PLUGIN}.so"))
+        let Some(llvm_version) = version.llvm_version.as_ref() else {
+            show_error!("Unable to resolve the LLVM version for the current `rustc`.");
+        };
+        let llvm_pass_name = format!("{LLVM_PLUGIN}-{}.so", llvm_version.major);
+        let Some(llvm_pass) = ensure_library_var("BSAN_PLUGIN", host_sysroot, &llvm_pass_name)
         else {
             show_error!(
-                "failed to locate the BorrowSanitizer LLVM plugin (bsan-plugin.so) within the host sysroot: {}",
+                "failed to locate the BorrowSanitizer LLVM plugin ({llvm_pass_name}) within the host sysroot: {}",
                 host_sysroot.display()
             );
         };
