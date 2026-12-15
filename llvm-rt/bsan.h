@@ -257,8 +257,8 @@ extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uint32_t __bsan_gc_trigger;
 extern SANITIZER_INTERFACE_ATTRIBUTE atomic_uintptr_t __bsan_bor_tag_ctr;
 
 // We trigger the garbage collector based on how many nodes have been visited
-// by each thread. When one thread reaches a global visit count threshold, it
-// attempts to start the garbage collector.
+// by each thread. When one thread reaches a global visit count threshold or
+// its zct has grown past its threshold, it attempts to start the gc.
 extern SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL uptr __bsan_visits_since_gc;
 
 namespace __bsan {
