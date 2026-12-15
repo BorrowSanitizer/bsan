@@ -12,7 +12,7 @@ BSAN_FLAG(uptr, stacktrace_max_len, 3,
 BSAN_FLAG(uptr, visits_per_gc, 150000,
           "Trigger a garbage collection request once any single thread has"
           "visited this many tree nodes. 0 disables the garbage collector.")
-BSAN_FLAG(uptr, zct_inserts_per_gc, 1 << 16,
+BSAN_FLAG(uptr, zct_inserts_per_gc, 1 << 8,
           "Trigger a garbage collection request once any single thread's"
           " zero count table has gained this many entries since the last"
           " collection. Has no effect when visits_per_gc is 0.")
