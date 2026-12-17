@@ -245,7 +245,7 @@ void PrintStackTrace(StackTrace &stack) {
   }
   InternalScopedString frame_desc;
   for (uptr i = 1; i < stack.size; ++i) {
-    uptr pc = stack.trace[i];
+    uptr pc = StackTrace::GetPreviousInstructionPc(stack.trace[i]);
     SymbolizedStackHolder symbolized_stack(
         Symbolizer::GetOrInit()->SymbolizePC(pc));
     const SymbolizedStack *frame = symbolized_stack.get();
@@ -290,8 +290,8 @@ uptr FindUserFramePc(uptr pc, uptr bp) {
   UNINITIALIZED BufferedStackTrace stack;
   stack.Unwind(pc, bp, nullptr, true, kStackTraceMax);
   for (uptr i = 1; i < stack.size; ++i) {
-    SymbolizedStackHolder sym(
-        Symbolizer::GetOrInit()->SymbolizePC(stack.trace[i]));
+    SymbolizedStackHolder sym(Symbolizer::GetOrInit()->SymbolizePC(
+        StackTrace::GetPreviousInstructionPc(stack.trace[i])));
     const SymbolizedStack *frame = sym.get();
     if (!frame)
       continue;
@@ -534,7 +534,8 @@ u32 __bsan_symbolize_pc(uptr pc, char *file_buf, uptr file_buf_len, u32 *line,
   if (!sym) {
     return 0;
   }
-  __sanitizer::SymbolizedStack *res = sym->SymbolizePC(pc);
+  __sanitizer::SymbolizedStack *res =
+      sym->SymbolizePC(StackTrace::GetPreviousInstructionPc(pc));
   if (!res) {
     return 0;
   }

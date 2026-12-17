@@ -637,12 +637,10 @@ void BorrowSanitizer::initializeCallbacks(Module &M,
   BsanFuncPopFrame = M.getOrInsertFunction(
       BSAN("pop_frame"), AL, IRB.getVoidTy(), PtrTy, IntptrTy, IntptrTy);
 
-  AttributeList CheckAL = AL.addFnAttribute(*C, Attribute::NoMerge);
+  BsanFuncRead = M.getOrInsertFunction(BSAN("read"), AL, IRB.getVoidTy(), PtrTy,
+                                       IntptrTy, IntptrTy, PtrTy);
 
-  BsanFuncRead = M.getOrInsertFunction(BSAN("read"), CheckAL, IRB.getVoidTy(),
-                                       PtrTy, IntptrTy, IntptrTy, PtrTy);
-
-  BsanFuncWrite = M.getOrInsertFunction(BSAN("write"), CheckAL, IRB.getVoidTy(),
+  BsanFuncWrite = M.getOrInsertFunction(BSAN("write"), AL, IRB.getVoidTy(),
                                         PtrTy, IntptrTy, IntptrTy, PtrTy);
 
   BsanFuncAllocStack =
