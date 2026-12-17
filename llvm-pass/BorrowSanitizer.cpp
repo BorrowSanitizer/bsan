@@ -1682,6 +1682,9 @@ class BorrowSanitizerVisitor : public InstVisitor<BorrowSanitizerVisitor> {
   // removal is deferred until after checks have been inserted, because each one
   // is the insertion point for the checks guarding its own access.
   SmallVector<MemIntrinsic *, 4> ReplacedMemIntrinsics;
+  // Write checks for compare-exchange instructions, with a flag indicating
+  // whether or not the exchange succeeded.
+  SmallVector<std::pair<Value *, CallInst *>, 4> CmpXchgWriteChecks;
   // When we enter a function that may be called while the thread is
   // "gc-safe", we need to tell the GC that we are now "gc-unsafe". We do this
   // by calling `__bsan_enter_gc_unsafe` in the prologue, which returns a flag
@@ -1753,6 +1756,16 @@ public:
     ProvMap.patch(DT);
     ShadowStack.patch(DT);
     PromoteMemToReg(Promoteable, DT);
+
+    // Add branches to the checks guarding compare-exchange instructions.
+    DomTreeUpdater CmpXchgDTU(DT, DomTreeUpdater::UpdateStrategy::Lazy);
+    for (auto &[Success, Check] : CmpXchgWriteChecks) {
+      Instruction *Then = SplitBlockAndInsertIfThen(Success, Check, false,
+                                                    nullptr, &CmpXchgDTU);
+      Check->moveBefore(Then->getIterator());
+    }
+    CmpXchgDTU.flush();
+    CmpXchgWriteChecks.clear();
 
     FnPrologueEnd->eraseFromParent();
     FnPrologueEnd = nullptr;
@@ -2609,10 +2622,12 @@ private:
     }
   }
 
-  void insertWriteCheck(IRBuilder<> &IRB, Value *Ptr, Value *Size) {
+  CallInst *insertWriteCheck(IRBuilder<> &IRB, Value *Ptr, Value *Size) {
     if (auto Prov = getProvenance(IRB.GetInsertBlock(), Ptr)) {
-      IRB.CreateCall(BS.BsanFuncWrite, {Ptr, Size, Prov->Tag, Prov->Info});
+      return IRB.CreateCall(BS.BsanFuncWrite,
+                            {Ptr, Size, Prov->Tag, Prov->Info});
     }
+    return nullptr;
   }
 
   void visitLoadInst(LoadInst &LI) {
@@ -2774,7 +2789,7 @@ private:
     }
   }
 
-  void handleCASOrRMW(Instruction &I, Align Alignment) {
+  void handleCmpXchgOrRMW(Instruction &I, Align Alignment) {
     IRBuilder<> IRB(&I);
     Value *Addr = I.getOperand(0);
     Value *Val = I.getOperand(1);
@@ -2797,12 +2812,22 @@ private:
   }
 
   void visitAtomicRMWInst(AtomicRMWInst &I) {
-    handleCASOrRMW(I, I.getAlign());
+    handleCmpXchgOrRMW(I, I.getAlign());
     I.setOrdering(addReleaseOrdering(I.getOrdering()));
   }
 
   void visitAtomicCmpXchgInst(AtomicCmpXchgInst &I) {
-    handleCASOrRMW(I, I.getAlign());
+    if (Plan.hasChecks(&I)) {
+      NextNodeIRBuilder IRB(&I);
+      Value *Success = IRB.CreateExtractValue(&I, 1);
+      TypeSize StoreSize =
+          BS.DL->getTypeStoreSize(I.getNewValOperand()->getType());
+      Value *Size = IRB.CreateTypeSize(BS.IntptrTy, StoreSize);
+      // The write check only applies when the exchange succeeds.
+      if (CallInst *Check = insertWriteCheck(IRB, I.getPointerOperand(), Size))
+        CmpXchgWriteChecks.push_back({Success, Check});
+    }
+    handleCmpXchgOrRMW(I, I.getAlign());
     I.setSuccessOrdering(addReleaseOrdering(I.getSuccessOrdering()));
   }
 
