@@ -2819,6 +2819,7 @@ private:
   void visitAtomicCmpXchgInst(AtomicCmpXchgInst &I) {
     if (Plan.hasChecks(&I)) {
       NextNodeIRBuilder IRB(&I);
+      IRB.SetCurrentDebugLocation(I.getDebugLoc());
       Value *Success = IRB.CreateExtractValue(&I, 1);
       TypeSize StoreSize =
           BS.DL->getTypeStoreSize(I.getNewValOperand()->getType());
