@@ -637,10 +637,12 @@ void BorrowSanitizer::initializeCallbacks(Module &M,
   BsanFuncPopFrame = M.getOrInsertFunction(
       BSAN("pop_frame"), AL, IRB.getVoidTy(), PtrTy, IntptrTy, IntptrTy);
 
-  BsanFuncRead = M.getOrInsertFunction(BSAN("read"), AL, IRB.getVoidTy(), PtrTy,
-                                       IntptrTy, IntptrTy, PtrTy);
+  AttributeList CheckAL = AL.addFnAttribute(*C, Attribute::NoMerge);
 
-  BsanFuncWrite = M.getOrInsertFunction(BSAN("write"), AL, IRB.getVoidTy(),
+  BsanFuncRead = M.getOrInsertFunction(BSAN("read"), CheckAL, IRB.getVoidTy(),
+                                       PtrTy, IntptrTy, IntptrTy, PtrTy);
+
+  BsanFuncWrite = M.getOrInsertFunction(BSAN("write"), CheckAL, IRB.getVoidTy(),
                                         PtrTy, IntptrTy, IntptrTy, PtrTy);
 
   BsanFuncAllocStack =
@@ -2819,7 +2821,6 @@ private:
   void visitAtomicCmpXchgInst(AtomicCmpXchgInst &I) {
     if (Plan.hasChecks(&I)) {
       NextNodeIRBuilder IRB(&I);
-      IRB.SetCurrentDebugLocation(I.getDebugLoc());
       Value *Success = IRB.CreateExtractValue(&I, 1);
       TypeSize StoreSize =
           BS.DL->getTypeStoreSize(I.getNewValOperand()->getType());
