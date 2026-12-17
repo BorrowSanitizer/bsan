@@ -252,7 +252,6 @@ jobs:
         label: ${{ matrix.label }}
         crate: ${{ matrix.crate }}
         target: ${{ matrix.target }}
-        job-name: "branch ${{ matrix.crate }} (${{ matrix.target }})"
         check-run-id: ${{ job.check_run_id }}
   # The same as bench-branch, for `main`, for the crates its published results
   # for this `main` commit do not cover.
@@ -281,7 +280,6 @@ jobs:
         label: ${{ matrix.label }}
         crate: ${{ matrix.crate }}
         target: ${{ matrix.target }}
-        job-name: "main ${{ matrix.crate }} (${{ matrix.target }})"
         check-run-id: ${{ job.check_run_id }}
   merge:
     name: Merge & Publish
