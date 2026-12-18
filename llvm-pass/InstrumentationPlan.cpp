@@ -82,6 +82,16 @@ void InstrumentationPlan::collectChecks(Instruction *Inst) {
     Ptr = LI->getPointerOperand();
     AccessTy = LI->getType();
     AccessKind = CheckInfo::Read;
+  } else if (auto *RMW = dyn_cast<AtomicRMWInst>(Inst)) {
+    // RMW always writes.
+    Ptr = RMW->getPointerOperand();
+    AccessTy = RMW->getValOperand()->getType();
+    AccessKind = CheckInfo::Write;
+  } else if (auto *CmpXchg = dyn_cast<AtomicCmpXchgInst>(Inst)) {
+    // A Cmpxchg only writes when it succeeds.
+    Ptr = CmpXchg->getPointerOperand();
+    AccessTy = CmpXchg->getNewValOperand()->getType();
+    AccessKind = CheckInfo::Read;
   } else {
     return;
   }
