@@ -49,5 +49,6 @@ BorrowSanitizer has been used to find a variety of new cross-language aliasing b
 * [Writing through an immutable reference in CXX](https://github.com/dtolnay/cxx/issues/1762)
 
 ## Credits
+Our core runtime library ([`core-rt`](https://github.com/BorrowSanitizer/bsan/tree/main/core-rt)) started out a fork of [Miri's](https://github.com/rust-lang/miri) Tree Borrows implementation. 
 
 [<img src="https://borrowsanitizer.com/images/zulip-icon-circle.svg" alt="Zulip" style="height: 1em;"/> Zulip](https://zulip.com/) sponsors free hosting for BorrowSanitizer. Zulip is an organized team chat app designed for efficient communication.
