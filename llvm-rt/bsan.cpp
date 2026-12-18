@@ -36,9 +36,9 @@ using namespace __sanitizer;
 // When we run BorrowSanitizer in no-op mode, we define
 // this symbol manually by passing a flag to the linker.
 #if SANITIZER_LINUX
-extern "C" void __bsan_rust_runtime_anchor(void);
+extern "C" void __borsan_rust_runtime_anchor(void);
 USED static void (*const kBsanRustRuntimeAnchor)(void) =
-    &__bsan_rust_runtime_anchor;
+    &__borsan_rust_runtime_anchor;
 #endif
 
 // Interface globals.
@@ -47,14 +47,14 @@ USED static void (*const kBsanRustRuntimeAnchor)(void) =
 // the current function's pointer to determine if we
 // have been called from an uninstrumented context.
 SANITIZER_INTERFACE_ATTRIBUTE
-THREADLOCAL void *__bsan_marker = nullptr;
+THREADLOCAL void *__borsan_marker = nullptr;
 
 // The trigger for the garbage collector. When this
 // flag is set, threads that hit a safepoint or
 // an instrumented boundary will poll, and wait
 // for the garbage collector to complete.
 SANITIZER_INTERFACE_ATTRIBUTE
-atomic_uint32_t __bsan_gc_trigger{0};
+atomic_uint32_t __borsan_gc_trigger{0};
 
 // When we call one of Rust's allocator shims, we need to
 // mark the underlying function as being trusted by our runtime,
@@ -68,36 +68,36 @@ static constexpr uptr kTrustedMarker = 1;
 // The number of variadic arguments that a function
 // expects to receive.
 SANITIZER_INTERFACE_ATTRIBUTE
-THREADLOCAL uptr __bsan_var_arg_overflow = 0;
+THREADLOCAL uptr __borsan_var_arg_overflow = 0;
 
 // A thread-local array used to store the "tag"
 // component of variadic arguments.
 SANITIZER_INTERFACE_ATTRIBUTE
-THREADLOCAL u8 __bsan_var_arg_tag_tls[kTLSSizeBytes];
+THREADLOCAL u8 __borsan_var_arg_tag_tls[kTLSSizeBytes];
 
 // A thread-local array used to store the "info"
 // component of variadic arguments.
 SANITIZER_INTERFACE_ATTRIBUTE
-THREADLOCAL u8 __bsan_var_arg_info_tls[kTLSSizeBytes];
+THREADLOCAL u8 __borsan_var_arg_info_tls[kTLSSizeBytes];
 
 // A thread-local array used to store the "tag" component
 // of parameters' provenance values.
 alignas(kMinProvAlignment) SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL u8
-    __bsan_param_tag_tls[kTLSSizeBytes];
+    __borsan_param_tag_tls[kTLSSizeBytes];
 
 // A thread-local array used to store the "info" component
 // of parameters' provenance values.
 alignas(kMinProvAlignment) SANITIZER_INTERFACE_ATTRIBUTE THREADLOCAL u8
-    __bsan_param_info_tls[kTLSSizeBytes];
+    __borsan_param_info_tls[kTLSSizeBytes];
 
 // A counter used to create globally-unique borrow tags.
 SANITIZER_INTERFACE_ATTRIBUTE
-atomic_uintptr_t __bsan_bor_tag_ctr{__bsan::kFirstConcreteTag};
+atomic_uintptr_t __borsan_bor_tag_ctr{__borsan::kFirstConcreteTag};
 
 // Accumulates the number of tree-node visits performed by the Rust runtime
 // on this thread since the last garbage collection.
 SANITIZER_INTERFACE_ATTRIBUTE
-THREADLOCAL uptr __bsan_visits_since_gc = 0;
+THREADLOCAL uptr __borsan_visits_since_gc = 0;
 
 // Path substrings that identify a file as belonging to a dependency/toolchain
 static const char *const kLibraryPathMarkers[] = {".cargo/", ".rustup/",
@@ -109,9 +109,9 @@ static const char *const kLibraryPathMarkers[] = {".cargo/", ".rustup/",
 // initialized and contiguous from the top of the stack to the
 // current value of the stack pointer.
 SANITIZER_INTERFACE_ATTRIBUTE
-THREADLOCAL Provenance *__bsan_shadow_stack = nullptr;
+THREADLOCAL Provenance *__borsan_shadow_stack = nullptr;
 
-namespace __bsan {
+namespace __borsan {
 BlockAllocator block_allocator(LINKER_INITIALIZED, "blocks");
 
 static StaticSpinMutex bsan_inited_mutex;
@@ -126,23 +126,23 @@ bool BsanInited() {
 }
 
 bool GetGCTrigger(memory_order order) {
-  return atomic_load(&__bsan_gc_trigger, order) != 0;
+  return atomic_load(&__borsan_gc_trigger, order) != 0;
 }
 
 void SetGCTrigger(bool state, memory_order order) {
-  atomic_store(&__bsan_gc_trigger, state, order);
+  atomic_store(&__borsan_gc_trigger, state, order);
 }
 
 extern "C" SANITIZER_WEAK_ATTRIBUTE void
-__bsan_alloc_impl(void *base_addr, uptr size, Provenance prov, Span pc);
+__borsan_alloc_impl(void *base_addr, uptr size, Provenance prov, Span pc);
 
 Provenance BsanAllocateMeta(void *ptr, uptr size, uptr span) {
-  if (LIKELY(__bsan_alloc_impl)) {
-    BorTag tag = atomic_fetch_add(&__bsan_bor_tag_ctr, kBorTagStride,
+  if (LIKELY(__borsan_alloc_impl)) {
+    BorTag tag = atomic_fetch_add(&__borsan_bor_tag_ctr, kBorTagStride,
                                   memory_order_relaxed);
     BlockIndex block = CurrentThread()->AllocBlock();
     auto prov = Provenance(tag, block);
-    __bsan_alloc_impl(ptr, size, prov, span);
+    __borsan_alloc_impl(ptr, size, prov, span);
     return prov;
   }
   return Provenance::omnivalid();
@@ -165,11 +165,10 @@ void AcquireProvenance(Provenance prov) {
 // reach either threshold restarts both intervals for all of them. Concurrent
 // requests across threads are coalesced by `RequestGC`.
 static void MaybeRequestGC() {
-  // `visits_per_gc=0` disables the garbage collector entirely
-  uptr visit_interval = flags()->visits_per_gc;
-  if (visit_interval == 0)
+  uptr interval = flags()->visits_per_gc;
+  if (interval == 0)
     return;
-  if (__bsan_visits_since_gc < visit_interval) {
+  if (__borsan_visits_since_gc < interval) {
     uptr zct_interval = flags()->zct_inserts_per_gc;
     if (zct_interval == 0)
       return;
@@ -180,7 +179,7 @@ static void MaybeRequestGC() {
   // Clear our own counter up front. `RequestGC` does nothing if another
   // thread is already collecting or has just finished, and only a collection
   // that succeeds resets our counter.
-  __bsan_visits_since_gc = 0;
+  __borsan_visits_since_gc = 0;
   GlobalCtx()->RequestGC();
 }
 
@@ -196,8 +195,8 @@ u32 GetStackTraceLen() {
 // `kMinProvAlignment` bytes.
 Provenance GetParamSlot(uptr idx) {
   DCHECK_LT(idx, kTLSSizeBytes / kMinProvAlignment);
-  BorTag tag = reinterpret_cast<BorTag *>(__bsan_param_tag_tls)[idx];
-  Block *block = reinterpret_cast<Block **>(__bsan_param_info_tls)[idx];
+  BorTag tag = reinterpret_cast<BorTag *>(__borsan_param_tag_tls)[idx];
+  Block *block = reinterpret_cast<Block **>(__borsan_param_info_tls)[idx];
   return Provenance(tag, block);
 }
 
@@ -205,15 +204,15 @@ Provenance GetParamSlot(uptr idx) {
 // The shadow stack grows downward, so we subtract by the given index
 // plus one to adjust the for the zero-th slot.
 Provenance *GetRetValSlot(uptr idx) {
-  Provenance *slot = __bsan_shadow_stack - (idx + 1);
-  __bsan_shadow_stack = slot;
+  Provenance *slot = __borsan_shadow_stack - (idx + 1);
+  __borsan_shadow_stack = slot;
   return slot;
 }
 
 // Clears the provenance from the given stack slot.
 void ClearParamSlot(uptr idx) {
   DCHECK_LT(idx, kTLSSizeBytes / kMinProvAlignment);
-  reinterpret_cast<BorTag *>(__bsan_param_tag_tls)[idx] = kOmnivalidTag;
+  reinterpret_cast<BorTag *>(__borsan_param_tag_tls)[idx] = kOmnivalidTag;
 }
 void ClearRetValSlot(uptr idx) {
   *GetRetValSlot(idx) = Provenance::omnivalid();
@@ -305,15 +304,15 @@ uptr FindUserFramePc(uptr pc, uptr bp) {
 }
 
 bool CallerIsInstrumented(void *sym) {
-  if (__bsan_shadow_stack == nullptr) {
+  if (__borsan_shadow_stack == nullptr) {
     return false;
   }
-  bool matches = (__bsan_marker && ((uptr)__bsan_marker == kTrustedMarker ||
-                                    __bsan_marker == sym));
+  bool matches = (__borsan_marker && ((uptr)__borsan_marker == kTrustedMarker ||
+                                      __borsan_marker == sym));
   if (matches) {
-    __bsan_marker = 0;
+    __borsan_marker = 0;
   } else {
-    __bsan_var_arg_overflow = 0;
+    __borsan_var_arg_overflow = 0;
   }
   return matches;
 }
@@ -329,7 +328,7 @@ static void BsanOnDeadlySignal(int signo, void *siginfo, void *context) {
 }
 
 extern "C" SANITIZER_WEAK_ATTRIBUTE void
-__bsan_internal_init(SharedSanitizerFlags *_flags) {}
+__borsan_internal_init(SharedSanitizerFlags *_flags) {}
 
 static bool BsanInitInternal() {
   if (LIKELY(BsanInited()))
@@ -353,7 +352,7 @@ static bool BsanInitInternal() {
   InitializeRustAllocator();
   {
     InterceptorBarrier barrier;
-    __bsan_internal_init(&flags);
+    __borsan_internal_init(&flags);
   }
 
   InitializeShadowedAllocator();
@@ -386,15 +385,15 @@ bool TryBsanInitFromRtl() {
   return result;
 }
 
-} // namespace __bsan
+} // namespace __borsan
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_format_pending_ub(uptr) {}
+void __borsan_format_pending_ub(uptr) {}
 void __sanitizer::BufferedStackTrace::UnwindImpl(uptr pc, uptr bp,
                                                  void *context,
                                                  bool request_fast,
                                                  u32 max_depth) {
-  using namespace __bsan;
+  using namespace __borsan;
   BsanThread *t = CurrentThread();
   if (!t || !StackTrace::WillUseFastUnwind(request_fast)) {
     // Block reports from our interceptors during _Unwind_Backtrace.
@@ -409,11 +408,17 @@ void __sanitizer::BufferedStackTrace::UnwindImpl(uptr pc, uptr bp,
   }
 }
 
-using namespace __bsan;
+using namespace __borsan;
 extern "C" {
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_init() { BsanInitFromRtl(); }
+void __borsan_init() { BsanInitFromRtl(); }
+
+// The name of `__borsan_init` from before the rename to BorSan. User programs
+// may still call it, e.g. from their own `.preinit_array` entry, through a weak
+// reference that would otherwise silently resolve to null.
+SANITIZER_INTERFACE_ATTRIBUTE
+void __bsan_init() __attribute__((alias("__borsan_init")));
 
 /// When we call a possibly uninstrumented function, we store our frame
 /// pointer in a thread-local variable, marking the "boundary" between
@@ -422,9 +427,9 @@ void __bsan_init() { BsanInitFromRtl(); }
 /// caller's frame pointer matches this boundary marker to determine if
 /// we can trust our thread-local provenance arrays.
 SANITIZER_INTERFACE_ATTRIBUTE
-void *__bsan_mark(void *callee) {
-  void *prev_marker = __bsan_marker;
-  __bsan_marker = callee;
+void *__borsan_mark(void *callee) {
+  void *prev_marker = __borsan_marker;
+  __borsan_marker = callee;
   if (BsanThread *thread = CurrentThread()) {
     thread->EnterSafeMode();
   }
@@ -438,7 +443,8 @@ void *__bsan_mark(void *callee) {
 /// to the size of a provenance value, by construction of the instrumentation
 /// pass.
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_shadow_join(void *dest, void *src_tag, void *src_info, uptr size) {
+void __borsan_shadow_join(void *dest, void *src_tag, void *src_info,
+                          uptr size) {
   JoinShadow(dest, src_tag, src_info, size);
 }
 
@@ -449,12 +455,12 @@ void __bsan_shadow_join(void *dest, void *src_tag, void *src_info, uptr size) {
 /// when we are back within the caller, we can trust the provenance array for
 /// the return value.
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_validate_params(void *current_fn, uptr len, uptr var_arg_bytes) {
+void __borsan_validate_params(void *current_fn, uptr len, uptr var_arg_bytes) {
   bool trusted = CallerIsInstrumented(current_fn);
   if (!trusted) {
-    internal_memset(&__bsan_param_tag_tls, 0, len * kMinProvAlignment);
-    internal_memset(&__bsan_var_arg_tag_tls, 0, var_arg_bytes);
-    __bsan_var_arg_overflow = 0;
+    internal_memset(&__borsan_param_tag_tls, 0, len * kMinProvAlignment);
+    internal_memset(&__borsan_var_arg_tag_tls, 0, var_arg_bytes);
+    __borsan_var_arg_overflow = 0;
   }
 }
 
@@ -465,13 +471,13 @@ void __bsan_validate_params(void *current_fn, uptr len, uptr var_arg_bytes) {
 /// also need to restore the boundary marker to the value it had before the
 /// function that was called.
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_validate_retval(void *prev_marker, Provenance *frame, uptr len) {
-  if (__bsan_marker) {
+void __borsan_validate_retval(void *prev_marker, Provenance *frame, uptr len) {
+  if (__borsan_marker) {
     for (uptr i = 0; i < len; ++i) {
       frame[i] = Provenance::omnivalid();
     }
   }
-  __bsan_marker = prev_marker;
+  __borsan_marker = prev_marker;
 }
 
 // Enters a "gc-unsafe" mode, meaning that the GC needs to wait
@@ -482,7 +488,7 @@ void __bsan_validate_retval(void *prev_marker, Provenance *frame, uptr len) {
 // called while a thread is still within an unsafe mode. We do not want to
 // return back into safe mode when the signal handler exits.
 SANITIZER_INTERFACE_ATTRIBUTE
-bool __bsan_enter_gc_unsafe() {
+bool __borsan_enter_gc_unsafe() {
   BsanThread *thread = CurrentThread();
   if (UNLIKELY(!thread))
     return false;
@@ -490,7 +496,7 @@ bool __bsan_enter_gc_unsafe() {
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_safepoint_poll() {
+void __borsan_safepoint_poll() {
   BsanThread *thread = CurrentThread();
   if (UNLIKELY(!thread))
     return;
@@ -511,11 +517,11 @@ void __bsan_safepoint_poll() {
 
 // Exits a GC unsafe context, setting the thread to a "gc-safe" mode
 // if that's the mode that it was in before. This, paired with
-// `__bsan_enter_gc_unsafe`, marks an "unsafe" scope within which
+// `__borsan_enter_gc_unsafe`, marks an "unsafe" scope within which
 // the GC needs to wait until a thread reaches its safe point to
 // be able to stop the world.
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_exit_gc_unsafe(bool was_in_safe_mode_before) {
+void __borsan_exit_gc_unsafe(bool was_in_safe_mode_before) {
   if (!was_in_safe_mode_before)
     return;
   BsanThread *thread = CurrentThread();
@@ -528,8 +534,8 @@ void __bsan_exit_gc_unsafe(bool was_in_safe_mode_before) {
 // the provided buffer. Returns 0 on failure, 1 when the frame resolves to
 // user code, and 2 when every candidate frame is internal library code
 SANITIZER_INTERFACE_ATTRIBUTE
-u32 __bsan_symbolize_pc(uptr pc, char *file_buf, uptr file_buf_len, u32 *line,
-                        u32 *column) {
+u32 __borsan_symbolize_pc(uptr pc, char *file_buf, uptr file_buf_len, u32 *line,
+                          u32 *column) {
   __sanitizer::Symbolizer *sym = __sanitizer::Symbolizer::GetOrInit();
   if (!sym) {
     return 0;
@@ -570,7 +576,7 @@ u32 __bsan_symbolize_pc(uptr pc, char *file_buf, uptr file_buf_len, u32 *line,
 // Read the entire file at path into the buffer.
 // Returns the number of bytes read on success, 0 otherwise.
 SANITIZER_INTERFACE_ATTRIBUTE
-uptr __bsan_read_file(const char *path, char **file_buf, uptr *file_buf_len) {
+uptr __borsan_read_file(const char *path, char **file_buf, uptr *file_buf_len) {
   char *file = nullptr;
   uptr file_len = 0;
   uptr bytes_read = 0;
@@ -589,29 +595,30 @@ uptr __bsan_read_file(const char *path, char **file_buf, uptr *file_buf_len) {
   return bytes_read;
 }
 
-// Free the buffer allocated by __bsan_read_file
+// Free the buffer allocated by __borsan_read_file
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_free_buffer(char *buf, uptr size) {
+void __borsan_free_buffer(char *buf, uptr size) {
   if (buf && size > 0) {
     UnmapOrDie(buf, size);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_retag_impl(void *object_addr, uptr access_size, u8 flags,
-                       const uptr im_data[2], uptr im_len,
-                       const uptr pin_data[2], uptr pin_len, Provenance prov,
-                       Provenance *dest, Span pc);
+bool __borsan_retag_impl(void *object_addr, uptr access_size, u8 flags,
+                         const uptr im_data[2], uptr im_len,
+                         const uptr pin_data[2], uptr pin_len, Provenance prov,
+                         Provenance *dest, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_retag(void *object_addr, uptr access_size, u8 flags,
-                  const uptr im_data[2], uptr im_len, const uptr pin_data[2],
-                  uptr pin_len, BorTag bor_tag, Block *alloc_info, void *dest) {
-  if (__bsan_retag_impl) {
+void __borsan_retag(void *object_addr, uptr access_size, u8 flags,
+                    const uptr im_data[2], uptr im_len, const uptr pin_data[2],
+                    uptr pin_len, BorTag bor_tag, Block *alloc_info,
+                    void *dest) {
+  if (__borsan_retag_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
     Provenance prov;
-    bool had_error = __bsan_retag_impl(
+    bool had_error = __borsan_retag_impl(
         object_addr, access_size, flags, im_data, im_len, pin_data, pin_len,
         Provenance(bor_tag, alloc_info), &prov, span);
     HANDLE_ERROR(had_error);
@@ -625,40 +632,40 @@ void __bsan_retag(void *object_addr, uptr access_size, u8 flags,
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_read_impl(void *ptr, uptr access_size, Provenance prov, Span pc);
+bool __borsan_read_impl(void *ptr, uptr access_size, Provenance prov, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_read(void *ptr, uptr access_size, BorTag bor_tag,
-                 Block *alloc_info) {
-  if (__bsan_read_impl) {
+void __borsan_read(void *ptr, uptr access_size, BorTag bor_tag,
+                   Block *alloc_info) {
+  if (__borsan_read_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
-    bool had_error = __bsan_read_impl(ptr, access_size,
-                                      Provenance(bor_tag, alloc_info), span);
+    bool had_error = __borsan_read_impl(ptr, access_size,
+                                        Provenance(bor_tag, alloc_info), span);
     HANDLE_ERROR(had_error);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_write_impl(void *ptr, uptr access_size, Provenance prov, Span pc);
+bool __borsan_write_impl(void *ptr, uptr access_size, Provenance prov, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_write(void *ptr, uptr access_size, BorTag bor_tag,
-                  Block *alloc_info) {
-  if (__bsan_write_impl) {
+void __borsan_write(void *ptr, uptr access_size, BorTag bor_tag,
+                    Block *alloc_info) {
+  if (__borsan_write_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
-    bool had_error = __bsan_write_impl(ptr, access_size,
-                                       Provenance(bor_tag, alloc_info), span);
+    bool had_error = __borsan_write_impl(ptr, access_size,
+                                         Provenance(bor_tag, alloc_info), span);
     HANDLE_ERROR(had_error);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_rc_inc_impl(Provenance prov);
+bool __borsan_rc_inc_impl(Provenance prov);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_rc_inc(BorTag tag, Block *info, void *dest_shadow) {
+void __borsan_rc_inc(BorTag tag, Block *info, void *dest_shadow) {
   // Tags read from shadow memory may carry a slot offset.
   tag = RM_SHIFT(tag);
   if (!IsConcrete(tag))
@@ -676,17 +683,17 @@ void __bsan_rc_inc(BorTag tag, Block *info, void *dest_shadow) {
     if (ShadowedMetadata *meta = GetAllocMetaData((void *)dest))
       meta->SetContainsProvenance(true);
   }
-  if (LIKELY(__bsan_rc_inc_impl)) {
+  if (LIKELY(__borsan_rc_inc_impl)) {
     InterceptorBarrier barrier;
-    __bsan_rc_inc_impl(Provenance(tag, info));
+    __borsan_rc_inc_impl(Provenance(tag, info));
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-bool __bsan_rc_dec_impl(Provenance prov);
+bool __borsan_rc_dec_impl(Provenance prov);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_rc_dec(BorTag tag, Block *info, void *dest_shadow) {
+void __borsan_rc_dec(BorTag tag, Block *info, void *dest_shadow) {
   // Tags read from shadow memory may carry a slot offset.
   tag = RM_SHIFT(tag);
   if (!IsConcrete(tag))
@@ -696,21 +703,21 @@ void __bsan_rc_dec(BorTag tag, Block *info, void *dest_shadow) {
     return;
   if (!IsHeapAddr(dest))
     return;
-  if (LIKELY(__bsan_rc_dec_impl)) {
+  if (LIKELY(__borsan_rc_dec_impl)) {
     InterceptorBarrier barrier;
     Provenance prov(tag, info);
-    if (__bsan_rc_dec_impl(prov)) {
+    if (__borsan_rc_dec_impl(prov)) {
       AcquireProvenance(prov);
     }
   }
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_shadow_clear(void *dest, uptr size) { ClearShadow(dest, size); }
+void __borsan_shadow_clear(void *dest, uptr size) { ClearShadow(dest, size); }
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_shadow_clear_aligned(void *dest_shadow, void *dest_origin,
-                                 uptr size) {
+void __borsan_shadow_clear_aligned(void *dest_shadow, void *dest_origin,
+                                   uptr size) {
   if (!MEM_IS_SHADOW(dest_shadow))
     return;
   // The instrumentation pass only calls this for whole slots, so clearing
@@ -720,68 +727,68 @@ void __bsan_shadow_clear_aligned(void *dest_shadow, void *dest_origin,
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE
-Block *__bsan_reserve_stack_slot() {
+Block *__borsan_reserve_stack_slot() {
   Block *block = CurrentThread()->AllocBlock().block();
   internal_memset(block, 0, sizeof(atomic_uint64_t));
   return block;
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE SANITIZER_WEAK_ATTRIBUTE bool
-__bsan_dealloc(void *ptr, Provenance prov, Span pc) {
+__borsan_dealloc(void *ptr, Provenance prov, Span pc) {
   return false;
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_alloc_stack_impl(void *base_addr, uptr size, Provenance prov,
-                             Span pc);
+void __borsan_alloc_stack_impl(void *base_addr, uptr size, Provenance prov,
+                               Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_alloc_stack(void *base_addr, uptr size, BorTag bor_tag,
-                        Block *alloc_info) {
-  if (__bsan_alloc_stack_impl) {
+void __borsan_alloc_stack(void *base_addr, uptr size, BorTag bor_tag,
+                          Block *alloc_info) {
+  if (__borsan_alloc_stack_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
-    __bsan_alloc_stack_impl(base_addr, size, Provenance(bor_tag, alloc_info),
-                            span);
+    __borsan_alloc_stack_impl(base_addr, size, Provenance(bor_tag, alloc_info),
+                              span);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_dealloc_stack_impl(Provenance prov, Span pc);
+void __borsan_dealloc_stack_impl(Provenance prov, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_dealloc_stack(void *ptr, BorTag bor_tag, Block *alloc_info) {
-  if (__bsan_dealloc_stack_impl) {
+void __borsan_dealloc_stack(void *ptr, BorTag bor_tag, Block *alloc_info) {
+  if (__borsan_dealloc_stack_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
-    __bsan_dealloc_stack_impl(Provenance(bor_tag, alloc_info), span);
+    __borsan_dealloc_stack_impl(Provenance(bor_tag, alloc_info), span);
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_expose_prov_impl(Provenance prov);
+void __borsan_expose_prov_impl(Provenance prov);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_expose_prov(BorTag bor_tag, Block *alloc_info) {
-  if (__bsan_expose_prov_impl) {
+void __borsan_expose_prov(BorTag bor_tag, Block *alloc_info) {
+  if (__borsan_expose_prov_impl) {
     InterceptorBarrier barrier;
-    __bsan_expose_prov_impl(Provenance(bor_tag, alloc_info));
+    __borsan_expose_prov_impl(Provenance(bor_tag, alloc_info));
   }
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_protector_end_impl(Provenance prov, Span pc);
+void __borsan_protector_end_impl(Provenance prov, Span pc);
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_pop_frame(const Provenance *frame_start, uptr prot,
-                      uptr alloca_vec_size) {
-  if (__bsan_protector_end_impl && __bsan_dealloc_stack_impl) {
+void __borsan_pop_frame(const Provenance *frame_start, uptr prot,
+                        uptr alloca_vec_size) {
+  if (__borsan_protector_end_impl && __borsan_dealloc_stack_impl) {
     GET_SPAN;
     InterceptorBarrier barrier;
     for (uptr i = 0; i < prot + alloca_vec_size; i++) {
       const Provenance prov = frame_start[i];
       if (i < prot) {
-        __bsan_protector_end_impl(prov, span);
+        __borsan_protector_end_impl(prov, span);
       } else if (UNLIKELY(prov.tag() == kInvalidTag)) {
         // We eagerly allocate blocks for `allocas`, but we assign
         // them a dedicated invalid tag until their first lifetime.
@@ -790,7 +797,7 @@ void __bsan_pop_frame(const Provenance *frame_start, uptr prot,
         // immediately.
         CurrentThread()->FreeBlock(prov.idx());
       } else {
-        __bsan_dealloc_stack_impl(prov, span);
+        __borsan_dealloc_stack_impl(prov, span);
         AcquireProvenance(prov);
       }
     }
@@ -798,59 +805,73 @@ void __bsan_pop_frame(const Provenance *frame_start, uptr prot,
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_print(Provenance prov) {}
+void __borsan_print(Provenance prov) {}
 
-SANITIZER_INTERFACE_ATTRIBUTE void __bsan_debug_print(void *ptr) {
+SANITIZER_INTERFACE_ATTRIBUTE void __borsan_debug_print(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_print(slot);
+  __borsan_print(slot);
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_print_borrow_state(Provenance prov) {}
+void __borsan_print_borrow_state(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_debug_print_borrow_state(void *ptr) {
+void __borsan_debug_print_borrow_state(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_print_borrow_state(slot);
+  __borsan_print_borrow_state(slot);
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_tree_size(Provenance prov) {}
+void __borsan_tree_size(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_debug_tree_size(void *ptr) {
+void __borsan_debug_tree_size(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_tree_size(slot);
+  __borsan_tree_size(slot);
 }
 
 SANITIZER_WEAK_ATTRIBUTE
-void __bsan_snapshot(Provenance prov) {}
+void __borsan_snapshot(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_debug_snapshot(void *ptr) {
+void __borsan_debug_snapshot(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_snapshot(slot);
+  __borsan_snapshot(slot);
 }
 
-SANITIZER_WEAK_ATTRIBUTE void __bsan_print_diff(Provenance prov) {}
+SANITIZER_WEAK_ATTRIBUTE void __borsan_print_diff(Provenance prov) {}
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_debug_print_diff(void *ptr) {
+void __borsan_debug_print_diff(void *ptr) {
   Provenance slot = GetParamSlot(0);
   InterceptorBarrier barrier;
-  __bsan_print_diff(slot);
+  __borsan_print_diff(slot);
 }
+
+// The names of the debugging functions above from before the rename to BorSan,
+// which user programs may still call. Each is an alias of its function, rather
+// than a wrapper around it, so that it reads the provenance of `ptr` from the
+// same parameter slot.
+#define BSAN_DEBUG_ALIAS(name)                                                 \
+  SANITIZER_INTERFACE_ATTRIBUTE void __bsan_##name(void *ptr)                  \
+      __attribute__((alias("__borsan_" #name)));
+BSAN_DEBUG_ALIAS(debug_print)
+BSAN_DEBUG_ALIAS(debug_print_borrow_state)
+BSAN_DEBUG_ALIAS(debug_tree_size)
+BSAN_DEBUG_ALIAS(debug_snapshot)
+BSAN_DEBUG_ALIAS(debug_print_diff)
+#undef BSAN_DEBUG_ALIAS
 
 // Asks the global state to run the garbage collector. Any thread may call this;
 // concurrent requests are coalesced into a single collection.
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_request_gc() { GlobalCtx()->RequestGC(); }
+void __borsan_request_gc() { GlobalCtx()->RequestGC(); }
 
 SANITIZER_INTERFACE_ATTRIBUTE
-void __bsan_abort() { Die(); }
+void __borsan_abort() { Die(); }
 
 } // extern "C"

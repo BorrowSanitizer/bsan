@@ -16,7 +16,7 @@ def fail(msg):
 
 
 def cargo_bsan(cmd, quiet=True, nop=False):
-    args = ["cargo", "bsan", cmd] + CARGO_EXTRA_FLAGS
+    args = ["cargo", "borsan", cmd] + CARGO_EXTRA_FLAGS
     if quiet:
         args += ["-q"]
     if nop:
@@ -67,7 +67,7 @@ def test(
     if env is None:
         env = {}
     print(f"Testing {name}...")
-    ## Call `cargo bsan`, capture all output
+    ## Call `cargo borsan`, capture all output
     (stdout, stderr, returncode) = execute(cmd, env)
     stdout_matches = check_output(stdout, stdout_ref, stdout_regex, "stdout")
     stderr_matches = check_output(stderr, stderr_ref, stderr_regex, "stderr")
@@ -116,7 +116,7 @@ def test_cargo_bsan_setup():
         fail("Missing environment variable `BSAN_SYSROOT`.")
     intended_sysroot = os.environ["BSAN_SYSROOT"]
 
-    test("`cargo bsan setup`", cargo_bsan("setup"))
+    test("`cargo borsan setup`", cargo_bsan("setup"))
 
     sysroot_cmd = cargo_bsan("setup") + ["--print-sysroot"]
     (stdout, stderr, returncode) = execute(sysroot_cmd)
@@ -135,7 +135,7 @@ def test_cargo_bsan_setup():
               value provided by `BSAN_SYSROOT`: `{intended_sysroot}`.""")
 
     test(
-        "`cargo bsan setup` (no rebuild)",
+        "`cargo borsan setup` (no rebuild)",
         cargo_bsan("setup", quiet=False),
         stderr_ref="setup.again.stderr.ref",
         stderr_regex=True,
@@ -144,33 +144,33 @@ def test_cargo_bsan_setup():
 
 def test_cargo_bsan_run():
     test(
-        "`cargo bsan run`",
+        "`cargo borsan run`",
         cargo_bsan("run"),
         stdout_ref="run.stdout.ref",
     )
     test(
-        "`cargo bsan run` (nop)",
+        "`cargo borsan run` (nop)",
         cargo_bsan("run", nop=True),
         stdout_ref="run.stdout.ref",
     )
     test_no_rebuild(
-        "`cargo bsan run` (no rebuild)",
+        "`cargo borsan run` (no rebuild)",
         cargo_bsan("run", quiet=False),
     )
 
 def test_cargo_bsan_test():
     test(
-        "`cargo bsan test`",
+        "`cargo borsan test`",
         cargo_bsan("test"),
         stdout_ref="test.stdout.ref",
     )
     test(
-        "`cargo bsan test` (nop)",
+        "`cargo borsan test` (nop)",
         cargo_bsan("test", nop=True),
         stdout_ref="test.nop.stdout.ref",
     )
 
-args_parser = argparse.ArgumentParser(description="`cargo bsan` testing")
+args_parser = argparse.ArgumentParser(description="`cargo borsan` testing")
 args_parser.add_argument(
     "--bless", help="bless the reference files", action="store_true"
 )

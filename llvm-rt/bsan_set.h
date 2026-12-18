@@ -16,7 +16,7 @@
 
 using __sanitizer::DenseMap;
 
-namespace __bsan {
+namespace __borsan {
 
 // A set of borrow tags, implemented as a sorted array.
 // This has inline capacity for 2 tags, which covers the
@@ -176,6 +176,6 @@ private:
   DenseMap<u32, BorTagSet> set_;
 };
 
-} // namespace __bsan
+} // namespace __borsan
 
 #endif // BSAN_GC_H

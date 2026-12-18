@@ -9,7 +9,7 @@
 #include "bsan_set.h"
 #include "bsan.h"
 
-namespace __bsan {
+namespace __borsan {
 
 uptr BorTagSet::LowerBound(BorTag tag) const {
   // Binary search over the elements of the array
@@ -114,4 +114,4 @@ ProvenanceSet::~ProvenanceSet() {
   });
 }
 
-} // namespace __bsan
+} // namespace __borsan

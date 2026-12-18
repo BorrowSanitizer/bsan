@@ -163,7 +163,7 @@ jobs:
         if [ -f main-cache/raw.csv ]; then
           cache_args=(--main-cache main-cache/raw.csv)
         fi
-        plan=$(python3 bsan-script/etc/bench-branch/bench_plan.py \
+        plan=$(python3 borsan-script/etc/bench-branch/bench_plan.py \
           "$CRATES_JSON" "$RUNNER_TEMP/targets.json" \
           --sha "$HEAD_SHA" --main-sha "$MAIN_SHA" \
           "${cache_args[@]}")
@@ -220,7 +220,7 @@ jobs:
       uses: docker/build-push-action@v7.4.0
       with:
         context: .src
-        file: bsan-script/etc/bench-branch/bench.Dockerfile
+        file: borsan-script/etc/bench-branch/bench.Dockerfile
         push: true
         tags: ${{ matrix.image }}
         provenance: false
@@ -314,7 +314,7 @@ jobs:
         # Branch names may contain `/` and other characters that are awkward
         # in a path, so flatten them into a single segment. bench-cleanup.yml
         # finds a deleted branch's pages by the same name.
-        slugify() { bash bsan-script/etc/bench-branch/branch_pages.sh slug "$1"; }
+        slugify() { bash borsan-script/etc/bench-branch/branch_pages.sh slug "$1"; }
         slug=$(slugify "$BRANCH_NAME")
         # A run started by hand gets a page of its own, so it never mixes with
         # the branch's comparison against `main` on its PR.
@@ -351,7 +351,7 @@ jobs:
         shopt -s nullglob
         main_csvs+=(results/results_main_*.csv)
         printf '%s' "$TARGETS" > "$RUNNER_TEMP/targets.json"
-        python3 bsan-script/etc/bench-branch/branch_report.py data.json \
+        python3 borsan-script/etc/bench-branch/branch_report.py data.json \
           --branch-csv results/results_branch_*.csv \
           --main-csv "${main_csvs[@]}" \
           --main-commit "$MAIN_SHA" \
@@ -463,7 +463,7 @@ jobs:
             cp "$GITHUB_WORKSPACE/branch-cache.csv" "main-cache/$HEAD_TREE.csv"
           fi
 
-          bash "$GITHUB_WORKSPACE/bsan-script/etc/bench-branch/branch_pages.sh" index . "$ROOT"
+          bash "$GITHUB_WORKSPACE/borsan-script/etc/bench-branch/branch_pages.sh" index . "$ROOT"
 
           git add -A
           if git diff --staged --quiet; then
@@ -538,11 +538,11 @@ jobs:
         tags=$(jq -r '.include[].image | sub(".*:"; "")' <<< "$BUILDS")
         [ -n "$tags" ] || exit 0
         # Newest first, and this run's are among the newest.
-        versions=$(gh api "/orgs/$org/packages/container/bsan/versions?per_page=100")
+        versions=$(gh api "/orgs/$org/packages/container/borsan/versions?per_page=100")
         for tag in $tags; do
           id=$(jq -r --arg t "$tag" '.[] | select(.metadata.container.tags | index($t)) | .id' <<< "$versions" | head -n1)
           if [ -n "$id" ]; then
-            gh api -X DELETE "/orgs/$org/packages/container/bsan/versions/$id" && echo "Deleted $tag"
+            gh api -X DELETE "/orgs/$org/packages/container/borsan/versions/$id" && echo "Deleted $tag"
           else
             echo "No image tagged $tag"
           fi

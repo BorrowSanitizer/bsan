@@ -7,7 +7,7 @@ fn main() {
 
     let mut build = cc::Build::new();
     // We can use `cc` here directly without much additional configuration 
-    // because invocations to `clang` will be intercepted by `cargo-bsan` and 
+    // because invocations to `clang` will be intercepted by `cargo-borsan` and 
     // then reconfigured with flags to instrument each file. 
     build.cpp(true).std("c++20").warnings(true).extra_warnings(true).warnings_into_errors(true);
 

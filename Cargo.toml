@@ -1,11 +1,11 @@
 [workspace]
-members = ["bsan-rt", "bsan-script", "cargo-bsan"]
-default-members = ["bsan-script", "cargo-bsan"]
+members = ["core-rt", "borsan-script", "cargo-borsan"]
+default-members = ["borsan-script", "cargo-borsan"]
 exclude = ["tests/test-cargo-bsan"]
 resolver = "3"
 
 [package]
-name = "bsan"
+name = "borsan"
 version = "0.1.0"
 edition = "2021"
 

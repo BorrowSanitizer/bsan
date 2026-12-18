@@ -29,7 +29,7 @@
 #include "sanitizer_common/sanitizer_vector.h"
 
 using namespace __sanitizer;
-using namespace __bsan;
+using namespace __borsan;
 
 // Interception is particularly tricky for BorrowSanitizer,
 // because we need to coordinate with the garbage collector.
@@ -46,11 +46,11 @@ using namespace __bsan;
 // do this for every single interceptor, or else we risk
 // introducing deadlocks.
 
-namespace __bsan {
+namespace __borsan {
 THREADLOCAL int block_interception;
 bool BlockInterception() { return block_interception; }
 int OnExit() { return 0; }
-} // namespace __bsan
+} // namespace __borsan
 
 DECLARE_REAL_AND_INTERCEPTOR(void *, malloc, usize size)
 DECLARE_REAL_AND_INTERCEPTOR(void, free, void *ptr)
@@ -101,7 +101,7 @@ static void *BsanAllocateMetaIntoHeap(void *ptr, SIZE_T size, bool is_inst,
   return ptr;
 }
 
-extern "C" void *__bsan_crt_malloc(SIZE_T size, uptr alignment) {
+extern "C" void *__borsan_crt_malloc(SIZE_T size, uptr alignment) {
   return RustAlloc(size, alignment);
 }
 
@@ -117,7 +117,7 @@ INTERCEPTOR(void *, malloc, SIZE_T size) {
   return ptr;
 }
 
-extern "C" void __bsan_crt_free(void *ptr) {
+extern "C" void __borsan_crt_free(void *ptr) {
   if (UNLIKELY(!ptr))
     return;
   RustDealloc(ptr);
@@ -134,7 +134,7 @@ INTERCEPTOR(void, free, void *ptr) {
   if (!already_in_scope && INST_CALLER(free)) {
     BlockGC blocked;
     Provenance slot = GetParamSlot(0);
-    bool had_error = __bsan_dealloc(ptr, slot, span);
+    bool had_error = __borsan_dealloc(ptr, slot, span);
     HANDLE_ERROR_PC_BP(had_error, pc, bp);
   }
   return bsan_deallocate(ptr);
@@ -165,7 +165,7 @@ INTERCEPTOR(void *, realloc, void *ptr, SIZE_T size) {
     BlockGC gc;
     if (is_inst && ptr != nullptr) {
       Provenance slot = GetParamSlot(0);
-      bool had_error = __bsan_dealloc(ptr, slot, span);
+      bool had_error = __borsan_dealloc(ptr, slot, span);
       HANDLE_ERROR_PC_BP(had_error, pc, bp);
     }
     void *nptr = bsan_realloc(ptr, size);
@@ -261,7 +261,7 @@ INTERCEPTOR(int, posix_memalign, void **memptr, SIZE_T alignment, SIZE_T size) {
 
 extern "C" {
 
-SANITIZER_INTERFACE_ATTRIBUTE void __bsan_memset(void *dest, int c, uptr n) {
+SANITIZER_INTERFACE_ATTRIBUTE void __borsan_memset(void *dest, int c, uptr n) {
   if (!BsanInited()) {
     REAL(memset)(dest, c, n);
     return;
@@ -274,8 +274,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void __bsan_memset(void *dest, int c, uptr n) {
   ClearShadow(dest, n);
 }
 
-SANITIZER_INTERFACE_ATTRIBUTE void __bsan_memmove(void *dest, const void *src,
-                                                  uptr n) {
+SANITIZER_INTERFACE_ATTRIBUTE void __borsan_memmove(void *dest, const void *src,
+                                                    uptr n) {
   if (!BsanInited()) {
     REAL(memmove)(dest, src, n);
     return;
@@ -288,8 +288,8 @@ SANITIZER_INTERFACE_ATTRIBUTE void __bsan_memmove(void *dest, const void *src,
   TransferShadow(dest, src, n);
 }
 
-SANITIZER_INTERFACE_ATTRIBUTE void __bsan_memcpy(void *dest, const void *src,
-                                                 uptr n) {
+SANITIZER_INTERFACE_ATTRIBUTE void __borsan_memcpy(void *dest, const void *src,
+                                                   uptr n) {
   if (!BsanInited()) {
     REAL(memcpy)(dest, src, n);
     return;
@@ -379,7 +379,7 @@ INTERCEPTOR(void, miri_promise_symbolic_alignment, void *ptr,
     uptr bp = GET_CURRENT_FRAME();
     ScopedErrorReportLock::Lock();
     UNINITIALIZED BufferedStackTrace stack;
-    stack.Unwind(pc, bp, nullptr, true, __bsan::GetStackTraceLen());
+    stack.Unwind(pc, bp, nullptr, true, __borsan::GetStackTraceLen());
     uptr actual_align = (promised_align + remainder) % sizeof(SIZE_T);
     Report("error: misaligned access. promised "
            "alignment %zd but actually had alignment %zd\n\n",
@@ -404,7 +404,7 @@ INTERCEPTOR(void, miri_promise_symbolic_alignment, void *ptr,
 #define COMMON_INTERCEPTOR_WRITE_RANGE(ctx, ptr, size)                         \
   do {                                                                         \
     BlockGC blocked;                                                           \
-    __bsan_shadow_clear(ptr, size);                                            \
+    __borsan_shadow_clear(ptr, size);                                          \
   } while (false)
 
 #define COMMON_INTERCEPTOR_READ_RANGE(ctx, ptr, size)                          \
@@ -455,21 +455,21 @@ INTERCEPTOR(void, miri_promise_symbolic_alignment, void *ptr,
   {                                                                            \
     (void)ctx;                                                                 \
     BlockGC gc;                                                                \
-    __bsan_memset(block, c, size);                                             \
+    __borsan_memset(block, c, size);                                           \
     return block;                                                              \
   }
 #define COMMON_INTERCEPTOR_MEMMOVE_IMPL(ctx, to, from, size)                   \
   {                                                                            \
     (void)ctx;                                                                 \
     BlockGC gc;                                                                \
-    __bsan_memmove(to, from, size);                                            \
+    __borsan_memmove(to, from, size);                                          \
     return to;                                                                 \
   }
 #define COMMON_INTERCEPTOR_MEMCPY_IMPL(ctx, to, from, size)                    \
   {                                                                            \
     (void)ctx;                                                                 \
     BlockGC gc;                                                                \
-    __bsan_memcpy(to, from, size);                                             \
+    __borsan_memcpy(to, from, size);                                           \
     return to;                                                                 \
   }
 
@@ -504,7 +504,7 @@ INTERCEPTOR(void, miri_promise_symbolic_alignment, void *ptr,
 #define COMMON_SYSCALL_POST_WRITE_RANGE(p, s)                                  \
   do {                                                                         \
     BlockGC gc;                                                                \
-    __bsan_shadow_clear(p, s);                                                 \
+    __borsan_shadow_clear(p, s);                                               \
   } while (false)
 
 // clang-format off
@@ -593,7 +593,7 @@ INTERCEPTOR(void, pthread_exit, void *retval) {
   REAL(pthread_exit)(retval);
 }
 
-namespace __bsan {
+namespace __borsan {
 
 void InitializeInterceptors() {
   __interception::DoesNotSupportStaticLinking();
@@ -619,7 +619,7 @@ void InitializeInterceptors() {
   BSAN_INTERCEPT_FUNC(__cxa_atexit);
 }
 
-} // namespace __bsan
+} // namespace __borsan
 
 // DEFINE_INTERNAL_PTHREAD_FUNCTIONS.
 namespace __sanitizer {

@@ -35,11 +35,11 @@ static llvm::PassPluginLibraryInfo getBorrowSanitizerPluginInfo() {
             PB.registerPipelineParsingCallback(
                 [](StringRef Name, ModulePassManager &MPM,
                    ArrayRef<PassBuilder::PipelineElement>) {
-                  if (Name == "bsan-nomerge-retags") {
+                  if (Name == "borsan-nomerge-retags") {
                     MPM.addPass(BorrowSanitizerNoMergeRetagsPass());
                     return true;
                   }
-                  if (Name == "bsan") {
+                  if (Name == "borsan") {
                     MPM.addPass(BorrowSanitizerPass(BorrowSanitizerOptions()));
                     return true;
                   }

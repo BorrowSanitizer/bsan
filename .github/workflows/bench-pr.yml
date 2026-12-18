@@ -6,8 +6,8 @@ name: Branch benchmarks
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - bsan-rt/**
+    paths: 
+      - core-rt/**
       - llvm-rt/**
       - llvm-pass/**
 permissions:

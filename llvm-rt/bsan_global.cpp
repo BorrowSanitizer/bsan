@@ -16,8 +16,8 @@
 #include "sanitizer_common/sanitizer_placement_new.h"
 #include "sanitizer_common/sanitizer_type_traits.h"
 
-using namespace __bsan;
-namespace __bsan {
+using namespace __borsan;
+namespace __borsan {
 
 static const uptr kNumIterationsBeforeCheck = 100;
 static const uptr kNanoToMS = 1000000;
@@ -84,7 +84,7 @@ struct ScopedStopTheWorldLock {
     // every thread waked here will immediately see that the GC
     // is over.
     SetGCTrigger(false, memory_order_release);
-    FutexWake(&__bsan_gc_trigger, INT32_MAX);
+    FutexWake(&__borsan_gc_trigger, INT32_MAX);
   }
 };
 
@@ -195,7 +195,7 @@ void GlobalContext::CollectGarbage(ProvenanceSet *snap) {
       // could be live on the shadow stack under a different tag,
       DCHECK(!snap->Contains(Provenance(tag, index)));
     });
-    auto status = __bsan_prune(info, tags.data(), tags.size());
+    auto status = __borsan_prune(info, tags.data(), tags.size());
     if (status == PruneResult::Remove)
       return;
     if (status == PruneResult::Eject) {
@@ -206,7 +206,7 @@ void GlobalContext::CollectGarbage(ProvenanceSet *snap) {
         // of the shadow stacks. We can retire it.
         {
           InterceptorBarrier barrier;
-          __bsan_eject(info);
+          __borsan_eject(info);
         }
         FreeBlock(index);
       } else {
@@ -271,4 +271,4 @@ GlobalContext *GlobalCtx() {
   return reinterpret_cast<GlobalContext *>(&gctx[0]);
 }
 
-} // namespace __bsan
+} // namespace __borsan

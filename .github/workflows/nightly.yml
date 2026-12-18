@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-            sparse-checkout: bsan-script/etc/build-clang.sh
+            sparse-checkout: borsan-script/etc/build-clang.sh
             sparse-checkout-cone-mode: false
       - name: Build
         run: |
@@ -107,7 +107,7 @@ jobs:
           # to ensure compatibility between Rust, Clang, and our LLVM pass plugin.
           # This workflow uses Rust's nightly CI artifacts to build and distribute
           # clang and its headers, without having to rebuild LLVM.
-          ./bsan-script/etc/build-clang.sh \
+          ./borsan-script/etc/build-clang.sh \
             ${{ needs.init.outputs.llvm_sha }} \
             ${{ needs.init.outputs.rust_sha }} \
             ${{ matrix.config.target }} \

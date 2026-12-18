@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # We want to call the binary directly, so we need to know where it ends up.
 ROOT_DIR="$(dirname "$0")"
-BSAN_SCRIPT_TARGET_DIR="$ROOT_DIR"/bsan-script/target
+BSAN_SCRIPT_TARGET_DIR="$ROOT_DIR"/borsan-script/target
 # We need a nightly toolchain, for `-Zroot-dir`.
 TOOLCHAIN=nightly
-rustup default bsan > /dev/null 2>&1 
+rustup default borsan > /dev/null 2>&1 
 EXIT_CODE=$?
 set -e
 if [ $EXIT_CODE = 0 ]; then
-  TOOLCHAIN=bsan
+  TOOLCHAIN=borsan
 fi
-cargo +$TOOLCHAIN build --release $CARGO_EXTRA_FLAGS --manifest-path "$ROOT_DIR"/bsan-script/Cargo.toml \
+cargo +$TOOLCHAIN build --release $CARGO_EXTRA_FLAGS --manifest-path "$ROOT_DIR"/borsan-script/Cargo.toml \
   -Zroot-dir="$ROOT_DIR" \
   --target-dir "$BSAN_SCRIPT_TARGET_DIR" $MESSAGE_FORMAT || \
-  ( echo "Failed to build bsan-script."; exit 1 )
-# Instead of doing just `cargo run --manifest-path .. $@`, we invoke bsan-script binary directly. 
+  ( echo "Failed to build borsan-script."; exit 1 )
+# Instead of doing just `cargo run --manifest-path .. $@`, we invoke the borsan-script binary directly. 
 # Invoking `cargo run` goes through rustup (that sets it's own environmental variables), which is undesirable.
-"$BSAN_SCRIPT_TARGET_DIR"/release/bsan-script "$@"
+"$BSAN_SCRIPT_TARGET_DIR"/release/borsan-script "$@"

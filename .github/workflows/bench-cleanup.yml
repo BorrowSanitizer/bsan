@@ -34,7 +34,7 @@ jobs:
         git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
         owner=$(printf '%s' "${GITHUB_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')
         root="https://${owner}.github.io/${GITHUB_REPOSITORY#*/}/"
-        script="$GITHUB_WORKSPACE/bsan-script/etc/bench-branch/branch_pages.sh"
+        script="$GITHUB_WORKSPACE/borsan-script/etc/bench-branch/branch_pages.sh"
 
         # Like bench-branch.yml's publishing, start over from a fresh gh-pages
         # if another push lands first.
