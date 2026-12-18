@@ -159,10 +159,12 @@ def write_summary(path, report, page_url):
     commit = (report["commit"] or "")[:8]
     main_commit = f"`{report['mainCommit'][:8]}`" if report["mainCommit"] else "unknown"
     mode = "full" if "full" in report["modes"] else (report["modes"] or ["?"])[0]
-    out = [f"### Benchmarks for `{branch}`",
-           "",
+    out = [f"**Benchmarks for `{branch}`**\\",
            f"[Dashboard]({page_url}) · [workflow run]({report['runUrl']}) · "
            f"`{commit}` against {BASELINE} {main_commit}, under `{mode}`.",
+           "",
+           "<details>",
+           "<summary>Results</summary>",
            ""]
     for tg in sorted(report["targets"]):
         data = report["targets"][tg].get(mode)
@@ -183,6 +185,7 @@ def write_summary(path, report, page_url):
         if changed:
             note += f" {changed} test(s) have a different result than on {BASELINE}; see the dashboard."
         out += ["", note, ""]
+    out.append("</details>")
     Path(path).write_text("\n".join(out))
 
 
