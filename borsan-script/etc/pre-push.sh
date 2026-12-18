@@ -2,7 +2,7 @@
 
 set -e
 
-echo "Running BSAN pre-push hook..."
+echo "Running BorSan pre-push hook..."
 
 GIT_ROOT=$(git rev-parse --show-toplevel)
 cd "$GIT_ROOT"
@@ -10,4 +10,4 @@ cd "$GIT_ROOT"
 echo "Running xb ci..."
 ./xb ci < /dev/tty
 
-echo "Finished running BSAN pre-push hook"
+echo "Finished running BorSan pre-push hook"
