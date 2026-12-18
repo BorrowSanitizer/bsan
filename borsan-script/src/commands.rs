@@ -138,9 +138,9 @@ impl Command {
         env.in_mode(Mode::Release, |env| {
             let plugin = env.build_artifact(LlvmPass, &[])?;
             let rust_runtime = if debug {
-                env.build_artifact(BorSanRt, &["--features".to_string(), "debug".to_string()])?
+                env.build_artifact(CoreRt, &["--features".to_string(), "debug".to_string()])?
             } else {
-                env.build_artifact(BorSanRt, &[])?
+                env.build_artifact(CoreRt, &[])?
             };
 
             let llvm_runtime = env.build_artifact(LlvmRt, &[])?;
@@ -293,7 +293,7 @@ fn run_tests(env: &mut BsanEnv, config: TestConfig<'_>) -> Result<(), anyhow::Er
         // checks for the wildcard tracking data structure.
         let rust_runtime = env.with_flags("RUSTFLAGS", &["-Cdebug-assertions=on"], |env| {
             env.build_artifact(
-                BorSanRt,
+                CoreRt,
                 &["--features".to_string(), "expensive-consistency-checks".to_string()],
             )
         })?;
@@ -352,8 +352,8 @@ fn run_tests(env: &mut BsanEnv, config: TestConfig<'_>) -> Result<(), anyhow::Er
 pub enum Component {
     #[value(name = "cargo-borsan")]
     CargoBorSan,
-    #[value(name = "borsan-rt")]
-    BorSanRt,
+    #[value(name = "core-rt")]
+    CoreRt,
     LlvmRt,
     LlvmPass,
 }
@@ -361,7 +361,7 @@ pub enum Component {
 #[macro_export]
 macro_rules! all_components {
     () => {
-        [Component::CargoBorSan, Component::BorSanRt, Component::LlvmRt, Component::LlvmPass]
+        [Component::CargoBorSan, Component::CoreRt, Component::LlvmRt, Component::LlvmPass]
     };
 }
 
@@ -371,7 +371,7 @@ impl Deref for Component {
     fn deref(&self) -> &Self::Target {
         match self {
             Component::CargoBorSan => &CargoBorSan,
-            Component::BorSanRt => &BorSanRt,
+            Component::CoreRt => &CoreRt,
             Component::LlvmRt => &LlvmRt,
             Component::LlvmPass => &LlvmPass,
         }
@@ -555,15 +555,15 @@ impl Buildable for LlvmRt {
     }
 }
 
-struct BorSanRt;
+struct CoreRt;
 
-impl Buildable for BorSanRt {
+impl Buildable for CoreRt {
     fn artifact(&self, _env: &BsanEnv) -> String {
-        "libborsan_rt.a".into()
+        "libborsan_core_rt.a".into()
     }
 
     fn doc(&self, env: &mut BsanEnv, args: &[String]) -> Result<()> {
-        env.doc("borsan-rt", args)
+        env.doc("core-rt", args)
     }
 
     fn build(&self, env: &mut BsanEnv, args: &[String]) -> Result<Option<PathBuf>> {
@@ -576,7 +576,7 @@ impl Buildable for BorSanRt {
             // the symbol `rust_eh_personality` will be included, undefined, in the final
             // static library.
             args.push("-Zbuild-std=core,alloc".to_string());
-            env.build("borsan-rt", &args)?;
+            env.build("core-rt", &args)?;
             Ok(env.assert_artifact(&self.artifact(env)))
         })?;
 
@@ -586,22 +586,22 @@ impl Buildable for BorSanRt {
     }
 
     fn test(&self, env: &mut BsanEnv, args: &[String]) -> Result<()> {
-        env.with_flags("RUSTFLAGS", RT_FLAGS, |env| env.test("borsan-rt", args))
+        env.with_flags("RUSTFLAGS", RT_FLAGS, |env| env.test("core-rt", args))
     }
 
     fn clippy(&self, env: &mut BsanEnv, args: &[String]) -> Result<()> {
-        env.with_flags("RUSTFLAGS", RT_FLAGS, |env| env.clippy("borsan-rt", args))
+        env.with_flags("RUSTFLAGS", RT_FLAGS, |env| env.clippy("core-rt", args))
     }
 
     fn check(&self, env: &mut BsanEnv, args: &[String]) -> Result<()> {
-        env.with_flags("RUSTFLAGS", RT_FLAGS, |env| env.check("borsan-rt", args))
+        env.with_flags("RUSTFLAGS", RT_FLAGS, |env| env.check("core-rt", args))
     }
 
     fn miri(&self, env: &mut BsanEnv, args: &[String]) -> Result<()> {
         env.with_flags(
             "MIRIFLAGS",
             &["-Zmiri-permissive-provenance", "-Zmiri-disable-alignment-check"],
-            |env| env.miri("borsan-rt", args),
+            |env| env.miri("core-rt", args),
         )
     }
 

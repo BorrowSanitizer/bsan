@@ -1,5 +1,5 @@
 [package]
-name = "borsan_rt"
+name = "core_rt"
 version = "0.1.0"
 edition = "2024"
 
@@ -13,7 +13,7 @@ smallvec = "1.16.6"
 bitflags = "2.13.2"
 
 [lib]
-name = "borsan_rt"
+name = "borsan_core_rt"
 crate-type = ["staticlib"]
 
 [features]

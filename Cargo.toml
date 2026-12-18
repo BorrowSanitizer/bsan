@@ -1,5 +1,5 @@
 [workspace]
-members = ["borsan-rt", "borsan-script", "cargo-borsan"]
+members = ["core-rt", "borsan-script", "cargo-borsan"]
 default-members = ["borsan-script", "cargo-borsan"]
 exclude = ["tests/test-cargo-bsan"]
 resolver = "3"

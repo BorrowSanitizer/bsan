@@ -7,7 +7,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: 
-      - borsan-rt/**
+      - core-rt/**
       - llvm-rt/**
       - llvm-pass/**
 permissions:

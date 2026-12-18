@@ -3,7 +3,7 @@ on:
   push:
     branches: [ "main" ]
     paths:
-      - borsan-rt/**
+      - core-rt/**
       - llvm-pass/**
       - llvm-rt/**
       - cargo-borsan/**

@@ -152,19 +152,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "borsan_rt"
-version = "0.1.0"
-dependencies = [
- "bitflags",
- "hashbrown",
- "libc",
- "libc-print",
- "rustc-hash",
- "smallvec",
- "spin",
-]
-
-[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -351,6 +338,19 @@ dependencies = [
  "libc",
  "unicode-width",
  "windows-link 0.101.0",
+]
+
+[[package]]
+name = "core_rt"
+version = "0.1.0"
+dependencies = [
+ "bitflags",
+ "hashbrown",
+ "libc",
+ "libc-print",
+ "rustc-hash",
+ "smallvec",
+ "spin",
 ]
 
 [[package]]
