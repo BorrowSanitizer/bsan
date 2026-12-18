@@ -51,9 +51,6 @@ import sys
 import time
 from pathlib import Path
 
-# Marks the PR comment this report writes, so a later run edits it in place.
-COMMENT_MARKER = "<!-- bsan-branch-benchmarks -->"
-
 # What the baseline is called in text meant to be read: the page's reasons and
 # the PR comment. The data always calls that side "main", which it usually is;
 # set by --baseline-name.
@@ -155,18 +152,14 @@ def mean_geomean(values):
 
 
 def write_summary(path, report, page_url):
-    """Write the PR comment: a link to the page, and per target the mean and
-    geomean of the per-crate totals on `main` and on the newest run.
-
-    Both rows are over the crates both have a point for, so they average the
-    same workload; the page's table does the same over every line it draws.
+    """Writes the PR comment. This includes a link to the dashboard page,
+    and the geomean of the per-crate totals on `main` and on the newest run.
     """
     branch = report["branch"] or "branch"
     commit = (report["commit"] or "")[:8]
     main_commit = f"`{report['mainCommit'][:8]}`" if report["mainCommit"] else "unknown"
     mode = "full" if "full" in report["modes"] else (report["modes"] or ["?"])[0]
-    out = [COMMENT_MARKER,
-           f"### Benchmarks for `{branch}`",
+    out = [f"### Benchmarks for `{branch}`",
            "",
            f"[Dashboard]({page_url}) · [workflow run]({report['runUrl']}) · "
            f"`{commit}` against {BASELINE} {main_commit}, under `{mode}`.",

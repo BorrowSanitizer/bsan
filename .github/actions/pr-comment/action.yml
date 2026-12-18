@@ -1,18 +1,14 @@
-name: Update the benchmark comment
+name: PR Comment
 description: >-
-  Post a comment on a pull request, replacing any previous comment that
-  shares the same first line, or "marker". A PR will have one benchmark 
-  comment, however many times it is benchmarked.
+  Post a comment on a pull request
 inputs:
   body-file:
-    description: >- 
-      The comment's Markdown. Its first line must be the marker,
-      to ensure that subsequent benchmark runs will provide an 
-      updated comment. 
+    description: The comment's Markdown.
     required: true
   pr:
     description: The PR's number.
     required: true
+    default: ${{ github.event.pull_request.number }}
 runs:
   using: composite
   steps:
@@ -23,19 +19,8 @@ runs:
       PR: ${{ inputs.pr }}
     run: |
       set -u
-
-      # Select the ID of every comment made by the GitHub actions bot
-      # on the specified PR that begins with the "marker" text in the first
-      # line of the body fo the comment. 
-      id=$(MARKER=$(head -n1 "$BODY_FILE") gh api --paginate \
-        "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-        --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(env.MARKER))) | .id')
-      
-      # If a comment already exists, update it. Otherwise, create a new one.
-      if [ -n "$id" ]; then
-        args=(-X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/${id%%$'\n'*}")
-      else
-        args=("repos/$GITHUB_REPOSITORY/issues/$PR/comments")
+      if [[ ! $PR =~ ^[1-9][0-9]*$ ]]; then
+        echo "::error::input 'pr' must be a positive integer"
+        exit 1
       fi
-      
-      gh api "${args[@]}" -F body=@"$BODY_FILE" --jq .html_url
+      gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$BODY_FILE" --jq .html_url
