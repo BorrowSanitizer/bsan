@@ -10,6 +10,7 @@
 #include "bsan.h"
 #include "bsan_global.h"
 #include "bsan_interface_internal.h"
+#include "bsan_signal.h"
 #include "sanitizer_common/sanitizer_atomic.h"
 #include "sanitizer_common/sanitizer_linux.h"
 
@@ -173,11 +174,11 @@ bool BsanThread::EnterSafeMode() {
 }
 
 void BsanThread::poll() {
-  // TODO: We need to block asynchronous signals during polling.
-  // Otherwise, if the user's code has an instrumented asynchronous
-  // signal handler, then we'll be kicked out of the waiting state
-  // back into the unsafe state, which is an invalid transition.
+  // Asynchronous signals are deferred until we are back in the unsafe state.
+  // Otherwise, an instrumented handler would move us from waiting back into
+  // the unsafe state while the GC is running, which is an invalid transition.
   // Only the GC is allowed to move threads out of waiting.
+  RuntimeScope scope;
   do {
     SetGCState(GCState::kWaiting, memory_order_release);
     // We rely on `FutexWait` to return without suspending
@@ -217,6 +218,10 @@ bool BsanThread::EnterUnsafeMode() {
   auto state = GetGCState(memory_order_relaxed);
   if (LIKELY(state == kUnsafe))
     return false;
+  // `TryEnterUnsafeMode` marks us as unsafe before it checks whether the GC
+  // is running. A handler that interrupted us in between would run in the
+  // unsafe state alongside the GC.
+  RuntimeScope scope;
   if (!TryEnterUnsafeMode())
     poll();
   return true;
@@ -231,7 +236,14 @@ void BsanThread::FreeBlock(BlockIndex idx) {
 }
 
 void BsanThread::PublishStackPointer(memory_order order) {
-  uptr addr = (uptr)__builtin_frame_address(0);
+  PublishStackPointer((uptr)__builtin_frame_address(0), order);
+}
+
+void BsanThread::PublishStackPointer(uptr addr, memory_order order) {
+  // A signal handler on an alternate stack is outside of this thread's stack.
+  // Its stack pointer says nothing about which of our frames are live.
+  if (!OwnsAddress(addr))
+    return;
   atomic_store(&curr_stack_bottom_, addr, order);
 }
 
@@ -284,6 +296,8 @@ void BsanThread::Destroy() {
     block_allocator.FlushCache(&this->block_cache_);
     if (common_flags()->use_sigaltstack)
       UnsetAlternateSignalStack(altstack_base_);
+    // Signals are blocked by now, so none can be deferred after this.
+    FreeSignalContext();
 
     // The provenance within this set was drained into the
     // global table via `FinishThread` above, so this must be

@@ -11,6 +11,7 @@
 #include "bsan_flags.h"
 #include "bsan_interceptors.h"
 #include "bsan_interface_internal.h"
+#include "bsan_signal.h"
 #include "sanitizer_common/sanitizer_allocator_internal.h"
 #include "sanitizer_common/sanitizer_common.h"
 #include "sanitizer_common/sanitizer_placement_new.h"
@@ -134,6 +135,10 @@ void GlobalContext::RunGarbageCollector(ProvenanceSet &snap,
         // two different ranges of the stack that we need to consider:
         // The range [sp, top) includes all values within the shadow of
         // live stack allocations. These must be read and then left untouched.
+        // A stack pointer outside of the thread's stack does not bound its
+        // live frames, so we scan the whole stack and release none of it.
+        if (sp < thread->stack_bottom() || sp > thread->stack_top())
+          sp = thread->stack_bottom();
         for (auto granule : thread->ShadowStack(sp)) {
           snap->Insert(granule.Load());
         }
@@ -230,6 +235,9 @@ void GlobalContext::CollectGarbage(ProvenanceSet *snap) {
 }
 
 void GlobalContext::RequestGC() {
+  // A handler that ran on this thread during a collection could not reach a
+  // safepoint without waiting for the collection to finish.
+  RuntimeScope scope;
   CurrentThread()->PublishStackPointer(memory_order_relaxed);
   // Get the current generation count
   uptr gen = atomic_load(&gc_gen_, memory_order_acquire);

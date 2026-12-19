@@ -105,7 +105,13 @@ public:
     ReleaseShadow(stack_bottom_, sp & ~(kMinProvAlignment - 1));
   }
 
+  // Returns the lowest address that this thread's shadow stack can grow to.
+  Provenance *ShadowRootsLimit() const {
+    return (Provenance *)shadow_stack_bottom_;
+  }
+
   void PublishStackPointer(memory_order order);
+  void PublishStackPointer(uptr addr, memory_order order);
   uptr GetStackPointer(memory_order order);
 
   // Restarts this thread's GC triggers by zeroing its tree-node visit counter
